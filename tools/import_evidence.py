@@ -129,14 +129,15 @@ def reported(head, number):
 
 
 def outranks(previous, check, build, conclusion):
+    if check["conclusion"] == "neutral":
+        return previous > build
     return check["conclusion"] in ("success", "failure") and (previous > build or conclusion == "action_required")
 
 
 def superseded(head, number, build, conclusion):
     checks = list(reported(head, number))
     for previous, check in checks:
-        if (check["conclusion"] == conclusion and previous == build or outranks(previous, check, build, conclusion)
-                or check["conclusion"] == "neutral" and previous > build):
+        if (check["conclusion"] == conclusion and previous == build) or outranks(previous, check, build, conclusion):
             return True
     latest = max(((check["id"], check["conclusion"]) for _, check in checks), default=(0, None))
     return conclusion == "neutral" and latest[1] == "neutral"

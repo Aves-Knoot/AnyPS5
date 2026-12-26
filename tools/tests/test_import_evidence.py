@@ -199,11 +199,37 @@ class ImportEvidenceTests(unittest.TestCase):
                 self.render()
                 self.assertEqual(self.writes[1:], [other] if restored else [])
 
+    def test_newer_neutral_arriving_during_failure_stays_last(self):
+        self.files = self.other_files
+        self.pr["changed_files"] = 2
+        self.logs[2][5:] = [FAILED]
+        neutral = self.other_report("neutral", "4:15:1")
+        self.arrivals = [[neutral]]
+        self.render()
+        self.assert_verdict("failure", "Failed on Linux")
+        self.assertEqual(self.writes[1:], [neutral])
+        self.assertEqual(self.checks[-1]["external_id"], "4:15:1")
+
+        self.arrivals = []
+        self.delivered = self.checks[:2]
+        self.render()
+        self.assertEqual(self.writes, [neutral])
+        self.delivered = self.checks
+        self.assertEqual(self.render(), [])
+
     def test_a_report_that_lands_during_a_restore_stays_last(self):
         second, third = self.other_report("success", "4:15:1"), self.other_report("failure", "4:16:1")
         self.arrivals = [[second], [third]]
         self.render()
         self.assertEqual(self.writes[1:], [second, third])
+
+        neutral = self.other_report("neutral", "4:15:2")
+        self.arrivals = [[second, neutral, self.other_report("neutral", "8:17:1")]]
+        self.render()
+        self.assertEqual(self.writes[1:], [neutral])
+        self.arrivals = [[neutral], [third]]
+        self.render()
+        self.assertEqual(self.writes[1:], [neutral, third])
 
     def test_a_rerun_finishes_an_interrupted_restore(self):
         for line, own, external_id in ((END, "success", "4:15:1"), (None, "action_required", "4:13:1")):
