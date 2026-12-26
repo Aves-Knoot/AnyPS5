@@ -41,6 +41,21 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(run.commands[0][2:4], ["--skip", "s"])
         self.assertEqual(run.commands[1][2:4], ["--skip", "b,s"])
 
+    def test_retry_cannot_erase_an_observed_difference(self):
+        difference = "DIFF\ta\tf(-) ret console=0x0 anyps5=0x1\n"
+        started = "RUN\ta\nRUN\tb\n"
+        summary = "SUMMARY\tcompared 1\tmismatched 0\tskipped 1\n"
+        match = Done(0, summary, "RUN\ta\n")
+        changed = Done(0, difference.replace("0x1", "0x2") + "SUMMARY\tcompared 1\tmismatched 1\tskipped 1\n", "RUN\ta\n")
+        timeout = subprocess.TimeoutExpired("replay", 5, output=difference.encode(), stderr=started.encode())
+        for first in (Done(3, difference, started), Done(0, difference, started), timeout):
+            for retry in (match, changed):
+                with self.subTest(first=first, retry=retry.stdout), self.assertRaisesRegex(SystemExit, "a: .*anyps5=0x1"):
+                    library_oracle.replay("replay", "modules", "x.golden.tsv", set(), 5, Script(first, retry))
+        run = Script(Done(3, difference.rstrip(), "RUN\ta\n"), Done(0, summary, "RUN\tb\n"))
+        findings, _ = library_oracle.replay("replay", "modules", "x.golden.tsv", set(), 5, run)
+        self.assertEqual(findings, {"a": ("crash", "exit code 3")})
+
     def test_a_hang_is_recorded_from_the_last_started_case(self):
         run = Script(subprocess.TimeoutExpired("replay", 5, output=b"", stderr=b"RUN\tc\n"),
                      Done(0, "MISSING\td\tsceMissing\nSUMMARY\tcompared 0\tmismatched 0\tskipped 2\n", ""))
