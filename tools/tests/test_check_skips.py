@@ -152,12 +152,17 @@ class CheckSkipsTests(unittest.TestCase):
                 ("guest_environment_binding_unload", "", "linux", 1),
                 ("guest_environment_binding_unload", reason + "\nskipped, flaky", "linux", 1),
                 ("guest_environment_binding_unload", reason + "\nskipping: flaky", "linux", 1),
+                ("guest_environment_binding_unload", reason + "\nfixture: SKIP: flaky", "linux", 1),
             ):
                 with self.subTest(name=name, output=output, job=job):
                     junit.write_text(f'<testsuite><testcase name="{name}"><skipped message="SKIP_RETURN_CODE=77"/><system-out>{output}</system-out></testcase></testsuite>', encoding="utf-8")
                     result = subprocess.run([sys.executable, "-I", str(TOOL), str(junit), "--job", job],
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                        status = check_skips.main([str(junit), "--job", job, "--json"])
+                    self.assertEqual(status, expected)
+                    self.assertEqual(json.loads(stdout.getvalue())["unexpected"], [name] if expected else [])
 
             for report, expected in (
                 (f'<skipped message="SKIP_RETURN_CODE=77"/><system-err>{reason}</system-err>', 0),
@@ -198,8 +203,10 @@ class CheckSkipsTests(unittest.TestCase):
                 (names[0], "SKIP: unrelated failure", "windows", ""),
                 (names[0], reason + "\nSKIP: flaky", "windows", ""),
                 (names[0], reason + "\nskipped, flaky", "windows", ""),
+                (names[0], reason + "\nskipping: flaky", "windows", ""),
                 (names[0], reason + "\nfixture: skipped, flaky", "windows", ""),
                 (names[0], reason + "\nfixture: SKIP: flaky", "windows", ""),
+                (names[0], reason + "\n" + check_skips.ENVIRONMENT_LOADER_RETENTION, "windows", ""),
                 (names[0], reason, "windows", "flaky"),
             )
             for name, output, job, skipped_text in invalid:
@@ -394,6 +401,9 @@ class CtestSkipPolicyTests(unittest.TestCase):
             ('<skipped message="flaky"/><system-err>skipped, no display</system-err>', "windows"),
             ('<skipped>flaky</skipped><system-out>skipped, no usable Vulkan device</system-out>', "windows"),
             ('<skipped/><system-out>skipped, flaky\nskipped, the device lacks geometryShader</system-out>', "linux"),
+            ('<skipped/><system-out>skipped, no display</system-out><system-err>skipping: flaky</system-err>', "windows"),
+            (f'<skipped/><system-out>skipped, no display\n{check_skips.ENVIRONMENT_LOADER_RETENTION}</system-out>', "windows"),
+            ('<skipped/><system-out>skipping: flaky\nskipped, the device lacks geometryShader</system-out>', "linux"),
         )
         with tempfile.TemporaryDirectory() as directory:
             junit = Path(directory) / "junit.xml"
