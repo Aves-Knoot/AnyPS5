@@ -93,6 +93,20 @@ class StutterTests(unittest.TestCase):
         self.assertEqual([row["present"] for row in result["slow"]], [1])
         self.assertEqual(result["slow_overlap_ms"], 0)
 
+    def test_shader_slice_ending_at_present(self):
+        presents = [dict(ph="i", name="present", ts=t, args=dict(present=i))
+                    for i, t in enumerate([3200, 19000.009, 39000.009])]
+        event = dict(ph="X", tid=1, ts=18000.008, name="Shader.PrepareArtifact")
+        result = subject.analyze_stutter(Trace(presents + [dict(event, dur=1000.001)]), 16)
+        self.assertEqual(result["frames_with_activity"], 1)
+        self.assertEqual(result["slow"][0]["by_phase_ms"], {})
+        self.assertEqual(result["slow_overlap_ms"], 0)
+
+        crossing = subject.analyze_stutter(Trace(presents + [dict(event, dur=1000.002)]), 16)
+        self.assertEqual(crossing["frames_with_activity"], 2)
+        self.assertAlmostEqual(crossing["slow"][0]["by_phase_ms"]["prepare"], 0.000001, places=12)
+        self.assertAlmostEqual(crossing["slow_overlap_ms"], 0.000001, places=12)
+
     def test_clipping(self):
         result = subject.analyze_stutter(self.trace(), 16)
         self.assertEqual(result["slow_overlap_ms"], 10)
