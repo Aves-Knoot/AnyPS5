@@ -280,15 +280,16 @@ def load_graph(path):
     for name, test in graph["tests"].items():
         if (not isinstance(name, str) or not isinstance(test, dict) or "target" not in test
                 or not (test["target"] is None or isinstance(test["target"], str))
-                or any(not isinstance(test.get(field), list)
-                       or any(not isinstance(item, str) for item in test[field]) for field in fields)):
+                or any(not isinstance(values, list) or any(not isinstance(item, str) for item in values)
+                       for values in (test.get("duplicate_targets", []), *(test.get(field) for field in fields)))):
             raise ValueError(f"{path}: invalid test graph entry {name!r}")
     for name, paths in graph["closures"].items():
         if not isinstance(name, str) or not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
             raise ValueError(f"{path}: invalid test graph closure {name!r}")
     for name, test in graph["tests"].items():
-        if test["target"] is not None and test["target"] not in graph["closures"]:
-            raise ValueError(f"{path}: invalid test graph entry {name!r}: missing closure for {test['target']!r}")
+        for target in (test["target"], *test.get("duplicate_targets", ())):
+            if target is not None and target not in graph["closures"]:
+                raise ValueError(f"{path}: invalid test graph entry {name!r}: missing closure for {target!r}")
     return graph
 
 
@@ -306,9 +307,9 @@ def dump(build, out):
                 deps[current].add(path)
     listing, listed = build.tests()
     graph = listing["backtraceGraph"]
-    arguments = {test["name"]: {build.output(path) for path in paths((test.get("command") or [])[1:])} - {None}
-                 for test in listed}
-    outputs = set(build.outputs(sorted(set().union(*arguments.values()))))
+    arguments = [{build.output(path) for path in paths((test.get("command") or [])[1:])} - {None}
+                 for test in listed]
+    outputs = set(build.outputs(sorted(set().union(*arguments))))
     targets = ({build.target(t) for t in listed} - {None}) | outputs
     nodes = build.walk(sorted(targets))
     closures = {}
@@ -326,20 +327,29 @@ def dump(build, out):
             todo.extend(nodes.get(name, {"inputs": []})["inputs"])
         closures[target] = sorted(files)
     tests = {}
-    for test in listed:
+    for test, outputs_in_command in zip(listed, arguments):
         registered, node = set(), test.get("backtrace")
         while node is not None:
             registered.add(repo(graph["files"][graph["nodes"][node]["file"]]))
             node = graph["nodes"][node].get("parent")
         props = {p["name"]: p["value"] for p in test.get("properties", [])}
         inputs = {repo(a) for a in paths((test.get("command") or [])[1:])} - {None}
-        inputs.update(path for target in arguments[test["name"]] & outputs for path in closures[target])
-        tests[test["name"]] = {"registered": sorted(registered - {None}), "arguments": sorted(inputs),
-                               "requires": props.get("FIXTURES_REQUIRED", []), "sets": props.get("FIXTURES_SETUP", []),
-                               "depends": props.get("DEPENDS", []), "target": build.target(test)}
+        inputs.update(path for target in outputs_in_command & outputs for path in closures[target])
+        name, target = test["name"], build.target(test)
+        entry = {"registered": sorted(registered - {None}), "arguments": sorted(inputs),
+                 "requires": props.get("FIXTURES_REQUIRED", []), "sets": props.get("FIXTURES_SETUP", []),
+                 "depends": props.get("DEPENDS", []), "target": target}
+        if name in tests:
+            previous = tests[name]
+            for field in ("registered", "arguments", "requires", "sets", "depends"):
+                entry[field] = sorted(set(previous[field]).union(entry[field]))
+            targets = {previous["target"], target, *previous.get("duplicate_targets", ())}
+            entry["target"] = None if None in targets else previous["target"]
+            entry["duplicate_targets"] = sorted(targets - {entry["target"]})
+        tests[name] = entry
     with open(out, "w", encoding="utf-8") as file:
         json.dump({"tests": tests, "closures": closures}, file)
-    print(f"{len(tests)} tests, {len(closures)} build targets, {len(deps)} objects with header deps")
+    print(f"{len(listed)} tests, {len(closures)} build targets, {len(deps)} objects with header deps")
 
 
 def select(graph, changed, reasons=None):
@@ -360,18 +370,22 @@ def select(graph, changed, reasons=None):
     dirs = tuple(f.rpartition("/")[0] + "/" for f in changed if "/" in f and (LOCAL.search(f) or f in unknown))
     affected = {target for target, scope in closures.items()
                 if not files.isdisjoint(scope) or (dirs and any(path.startswith(dirs) for path in scope))}
+    cmake_changes = {path for path in files if LOCAL.search(path)}
     picked = set()
     for name, test in tests.items():
         arguments, registered = set(test["arguments"]), set(test["registered"])
-        if (test["target"] is None or test["target"] in affected
+        duplicate_targets = test.get("duplicate_targets", ())
+        ambiguous = cmake_changes - registered if "duplicate_targets" in test else ()
+        if (ambiguous or test["target"] is None or test["target"] in affected or not affected.isdisjoint(duplicate_targets)
                 or not files.isdisjoint(registered) or not files.isdisjoint(arguments)
                 or (dirs and any(path.startswith(dirs) for path in arguments | registered))):
             picked.add(name)
             if reasons is not None:
-                scope = closures.get(test["target"], set()) | arguments
+                scope = arguments.union(closures.get(test["target"], ()), *(closures[t] for t in duplicate_targets))
                 reasons[name] = (["no build executable"] if test["target"] is None else [])
                 reasons[name] += ["input: " + path for path in sorted(files & scope)]
                 reasons[name] += ["registration: " + path for path in sorted(files & set(test["registered"]))]
+                reasons[name] += ["ambiguous registration: " + path for path in sorted(ambiguous)]
                 reasons[name] += ["directory: " + directory for directory in dirs
                                   if any(path.startswith(directory) for path in scope | set(test["registered"]))]
     setups, consumers = collections.defaultdict(set), collections.defaultdict(set)
@@ -413,6 +427,7 @@ def selection_details(graph, changed, picked):
         unmatched.difference_update(test["registered"])
         if test["target"] is not None:
             outputs.add(test["target"])
+        outputs.update(test.get("duplicate_targets", ()))
     for target in outputs:
         unmatched.difference_update(graph["closures"][target])
     return {"executable_outputs": sorted(outputs), "paths_without_exact_match": sorted(unmatched)}
@@ -542,8 +557,8 @@ def test_references(root, symbol, graph):
     if graph is not None and lines:
         names = collections.defaultdict(list)
         for name, test in graph["tests"].items():
-            if test["target"] is not None:
-                names[test["target"]].append(name)
+            for target in {test["target"], *test.get("duplicate_targets", ())} - {None}:
+                names[target].append(name)
         for target in sorted(names):
             for path in lines.keys() & graph["closures"][target]:
                 matches[path].append({"output": target, "tests": sorted(names[target])})

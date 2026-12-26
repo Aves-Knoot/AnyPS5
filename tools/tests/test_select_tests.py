@@ -167,6 +167,48 @@ class NestedBuildTests(unittest.TestCase):
         tests = json.loads((build / "select.tests").read_text(encoding="utf-8"))
         self.assertEqual(set(tests.values()), {"alpha", "alpha_data", "script"})
 
+    def test_dump_preserves_inputs_of_same_named_registrations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build, graph = root / "build", root / "graph.json"
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\nproject(duplicate C)\nenable_testing()\n"
+                "add_subdirectory(one)\nadd_subdirectory(two)\n"
+                "add_executable(other other.c)\nadd_test(NAME unique COMMAND other)\n", encoding="utf-8")
+            for name in ("one", "two", "other"):
+                (root / f"{name}.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            for name in ("one", "two"):
+                subdir = root / name
+                subdir.mkdir()
+                (subdir / "CMakeLists.txt").write_text(
+                    f"add_executable({name}_tests ../{name}.c)\n"
+                    f"add_test(NAME same COMMAND {name}_tests ${{CMAKE_SOURCE_DIR}}/{name}.txt)\n"
+                    f"set_tests_properties(same PROPERTIES FIXTURES_REQUIRED {name}_fixture)\n", encoding="utf-8")
+            subprocess.run(["cmake", "-S", root, "-B", build, "-G", "Ninja"], check=True, capture_output=True)
+            subprocess.run(["cmake", "--build", build], check=True, capture_output=True)
+            SelectFixture.tool("dump", build, graph)
+            saved = select_tests.load_graph(graph)
+            for path in ("one.c", "two.c", "one.txt", "two.txt", "one/CMakeLists.txt", "two/CMakeLists.txt"):
+                with self.subTest(path=path):
+                    reasons = {}
+                    picked, _ = select_tests.select(saved, [path], reasons)
+                    self.assertEqual(picked, {"same"})
+                    self.assertTrue(any(reason.endswith(": " + path) for reason in reasons["same"]))
+                    details = select_tests.selection_details(saved, [path], picked)
+                    ambiguous = path.endswith("CMakeLists.txt") and path not in saved["tests"]["same"]["registered"]
+                    self.assertEqual(details["paths_without_exact_match"], [path] if ambiguous else [])
+                    self.assertEqual(len(details["executable_outputs"]), 2)
+            self.assertCountEqual(saved["tests"]["same"]["requires"], ["one_fixture", "two_fixture"])
+            self.assertEqual(select_tests.select(saved, ["other.c"]), ({"unique"}, []))
+            run, targets, _ = select_tests.plan(select_tests.Build(build), saved, {"same"})
+            self.assertCountEqual(run.values(), ["same", "same"])
+            self.assertCountEqual(targets, details["executable_outputs"])
+            for invalid in ("bad", [None], ["absent"]):
+                saved["tests"]["same"]["duplicate_targets"] = invalid
+                graph.write_text(json.dumps(saved), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid test graph entry"):
+                    select_tests.load_graph(graph)
+
     def test_selects_changed_header_when_build_contains_source(self):
         for in_source in (True, False):
             with self.subTest(in_source=in_source), tempfile.TemporaryDirectory() as directory:
@@ -1013,14 +1055,14 @@ class ReferenceTests(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             subprocess.run(["git", "add", "core"], cwd=root, check=True)
             (root / "core/libs/tests/untracked.cpp").write_text("probe();", encoding="utf-8")
-            graph = {"tests": {"z": {"target": "bin/run"}, "a": {"target": "bin/run"},
+            graph = {"tests": {"z": {"target": "bin/run", "duplicate_targets": ["other"]}, "a": {"target": "bin/run"},
                                "other": {"target": "other"}, "script": {"target": None}},
                      "closures": {"bin/run": [shared, shared], "other": [shared]}}
             report = select_tests.test_references(root, "probe", graph)
             self.assertEqual(report["references"], [
                 {"path": local, "lines": [1], "executables": []},
                 {"path": shared, "lines": [1, 3], "executables": [
-                    {"output": "bin/run", "tests": ["a", "z"]}, {"output": "other", "tests": ["other"]}]}])
+                    {"output": "bin/run", "tests": ["a", "z"]}, {"output": "other", "tests": ["other", "z"]}]}])
             self.assertEqual(select_tests.test_references(root, "absent", graph)["references"], [])
             self.assertIsNone(select_tests.test_references(root, "probe", None)["references"][0]["executables"])
             for test in graph["tests"].values():
