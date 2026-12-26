@@ -932,6 +932,24 @@ class SymbolizeSamplesTests(unittest.TestCase):
         self.assertIn("6  60.0%  libSceAgcDriver.prx!short", lines[2])
         self.assertNotIn("AgcDriver_long_function_name", "\n".join(lines))
 
+    def test_since_rejects_different_address_capture_kinds(self):
+        worker, process = self.root / "worker.txt", self.root / "threads.txt"
+        record = "# module x.dll 0x2000 0x1\n"
+        worker.write_text(record + "# 10 samples\nx.dll 0x1000 10 10\n", encoding="utf-8")
+        process.write_text(record + "thread 7 samples 16\n  x.dll 0x1000 16 16\n", encoding="utf-8")
+        for later, earlier in ((worker, process), (process, worker)):
+            for flags in ([], ["--require-matching-window"]):
+                with self.subTest(later=later.name, flags=flags):
+                    output, errors = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                        symbolize_samples.main([str(later), "--since", str(earlier), "--libs", str(self.libs), "--json", *flags])
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn("single-thread and process-thread", errors.getvalue())
+                    self.assertEqual(output.getvalue(), "")
+        worker.write_text(record + "# 0 rounds\n", encoding="utf-8")
+        lines, _ = self.run_main(process, "--since", worker, "--libs", self.libs, "--json", "--require-matching-window")
+        self.assertEqual(json.loads(lines[0])["samples"], 16)
+
     def test_since_subtracts_both_counters_of_an_address_file(self):
         record = f"# module libSceAgcDriver.prx {SIZE_OF_IMAGE:#x} {TIMESTAMP:#x}\n"
         earlier = self.root / "early.txt"
@@ -1292,6 +1310,28 @@ class SymbolizeSamplesTests(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertEqual(report["self"], [{"symbol": "empty.prx+0x1011", "count": 2}])
         self.assertEqual(report["modules"], [{"name": "empty.prx", "candidate_accepted": True, "identity_recorded": True, "identity_matches": True}])
+
+    def test_strict_window_rejects_masked_thread_counter_decreases(self):
+        earlier, later = self.root / "early.txt", self.root / "late.txt"
+        record = "# module x.dll 0x2000 0x1\n"
+        earlier.write_text(record + "thread 7 samples 10\n  x.dll 0x1000 4 6\n"
+                           "thread 8 samples 1\n  x.dll 0x1000 1 1\n", encoding="utf-8")
+        before = symbolize_samples.load(earlier)
+        for total, own, inclusive in ((9, 4, 6), (10, 3, 6), (10, 4, 5)):
+            with self.subTest(total=total, own=own, inclusive=inclusive):
+                later.write_text(record + f"thread 7 samples {total}\n  x.dll 0x1000 {own} {inclusive}\n"
+                                 "thread 8 samples 14\n  x.dll 0x1000 14 14\n", encoding="utf-8")
+                after = symbolize_samples.load(later)
+                with self.assertRaisesRegex(ValueError, "counters decreased"):
+                    symbolize_samples.window(after, before, require_matching=True)
+                self.assertEqual(symbolize_samples.window(after, before).total["threads"], total + 3)
+                lines, _ = self.run_main(later, "--since", earlier, "--libs", self.libs, "--thread", "8",
+                                         "--require-matching-window", "--json")
+                self.assertEqual(json.loads(lines[0])["samples"], 13)
+        later.write_text(earlier.read_text(encoding="utf-8") + "thread 9 samples 3\n  x.dll 0x1000 3 3\n", encoding="utf-8")
+        result = symbolize_samples.window(symbolize_samples.load(later), before, require_matching=True)
+        self.assertEqual(result.total["threads"], 3)
+        self.assertEqual(result.self_counts["x.dll", "0x1000"], 3)
 
     def test_strict_window_checks_identity_and_all_cumulative_counter_categories(self):
         import collections
