@@ -93,6 +93,13 @@ class TitlesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "PPSA00001: relink must hold strings"):
             title_run.load_titles(self.write({"PPSA00001": {"relink": [1]}}))
 
+    def test_catalog_rejects_invalid_environment_entries(self):
+        for env in ({"": "1"}, {"A=B": "1"}, {"A\x00B": "1"}, {"A": "1\x00"}):
+            with self.subTest(env=env), self.assertRaisesRegex(ValueError, "PPSA00001: env"):
+                title_run.load_titles(self.write({"PPSA00001": {"env": env}}))
+        catalog = {"PPSA00001": {"env": {"EMPTY": "", "OPTIONS": "a=b"}}}
+        self.assertEqual(title_run.load_titles(self.write(catalog)), catalog)
+
     def test_pad_timeline_is_checked(self):
         events = [{"at_ms": 0, "hold_ms": 200, "buttons": ["cross"]}, {"at_ms": 400, "hold_ms": 300, "buttons": ["right", "cross"]}]
         titles = title_run.load_titles(self.write({"PPSA00001": {"pad": {"after_s": 3, "repeat": 2, "events": events}}}))
@@ -921,9 +928,12 @@ class PreparationTests(unittest.TestCase):
         array_catalog.write_text("[]", encoding="utf-8")
         null_entry = self.root / "null-entry.json"
         null_entry.write_text('{"PPSA00001": null}', encoding="utf-8")
+        invalid_env = self.root / "invalid-env.json"
+        invalid_env.write_text(json.dumps({"PPSA00001": {"env": {"A=B": "1"}}}), encoding="utf-8")
         for option, path, message in (("--titles", self.root / "missing.json", "No such file"), ("--titles", self.root / "games", ""),
                                       ("--titles", unknown, "unknown field rlink"), ("--titles", invalid, "Expecting value"),
                                       ("--titles", array_catalog, "title catalog must be an object"),
+                                      ("--titles", invalid_env, "PPSA00001: env"),
                                       ("--titles", null_entry, "PPSA00001: title entry must be an object"),
                                       ("--compare", self.root / "missing.json", "No such file"), ("--compare", invalid, "Expecting value")):
             with self.subTest(option=option, path=path.name):
