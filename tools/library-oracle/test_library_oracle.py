@@ -209,6 +209,23 @@ class KnownTests(unittest.TestCase):
             new, expected, stale = library_oracle.classify(known, {"a": ("diff", "f() ret console=0x0 anyps5=0x1")}, {"a"})
             self.assertEqual((new, [case for case, *_ in expected]), ([], ["a"]))
 
+    def test_duplicate_known_case_is_refused(self):
+        diff = "a\tdiff\tfirst\tret=0x2"
+        skip = "a\tskip\tenvironment"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "known.tsv"
+            replay = Path(directory) / "library_oracle_replay"
+            replay.touch()
+            for first, second in ((diff, "a\tdiff\tsecond\tret=0x3"), (diff, skip), (skip, diff)):
+                with self.subTest(first=first, second=second):
+                    original = f"{first}\n# comment\n\n{second}\n".encode("utf-8-sig")
+                    path.write_bytes(original)
+                    with mock.patch.object(library_oracle, "fetch", side_effect=AssertionError) as fetch, self.assertRaises(SystemExit) as raised:
+                        library_oracle.main(["rtc", "--known", str(path), "--replay", str(replay), "--write-known"])
+                    self.assertEqual(str(raised.exception), f"{path}:4: duplicate case 'a' (first seen on line 1)")
+                    fetch.assert_not_called()
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_an_unknown_kind_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "known.tsv"
