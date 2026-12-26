@@ -130,6 +130,11 @@ class ProgressSnapshotTests(unittest.TestCase):
                     snapshot["libraries"]["groups"] = [{"name": "libSceExample", field: value}]
                     self.assert_rejected(snapshot, "." + field + " must be a list of strings")
 
+    def test_shared_source_cycle_is_rejected(self):
+        snapshot = self.snapshot()
+        snapshot["libraries"]["groups"] = [{"name": "A", "shared_sources": "B"}, {"name": "B", "shared_sources": "A"}]
+        self.assert_rejected(snapshot, "shared-source cycle")
+
     def test_shared_source_owners_must_be_strings(self):
         for value in (None, [], {}, 7, True):
             with self.subTest(value=value):
@@ -272,6 +277,23 @@ class ProgressTests(unittest.TestCase):
         snapshot = {"libraries": {"groups": [minimal], "percent": 0},
                     "shaders": {"groups": [], "percent": 0}}
         self.assertEqual(progress.report(snapshot, snapshot), "")
+
+    def test_report_follows_shared_source_chains(self):
+        owner = self.report_library("Owner", ["Keep", "Revert"], ["Pending"])
+        middle = self.report_library("Middle", shared_sources="Owner")
+        alias = self.report_library("Alias", ["Keep", "Revert", "Gone"], ["Pending"])
+        wrapper = self.report_library("Alias", shared_sources="Middle")
+        base = self.report_snapshot(alias, middle, owner)
+        head = self.report_snapshot(wrapper, middle, self.report_library("Owner", ["Keep"], ["Pending", "Revert"]))
+        report = progress.report(base, head)
+        self.assertIn("-1 reverted, -1 removed functions", report)
+        self.assertIn("| Owner | `Revert` |", report)
+        self.assertIn("| Owner | `Gone` |", report)
+        self.assertIn("| Alias | `Middle` |", report)
+
+        filtered = progress.report(self.report_snapshot(alias), self.report_snapshot(wrapper))
+        self.assertIn("| Alias | `Gone` |", filtered)
+        self.assertNotIn("| Middle |", filtered)
 
     def test_report_labels_shared_sources_without_duplicate_counts(self):
         owner = self.report_library("libScePad", ["Ready"], ["Pending"])

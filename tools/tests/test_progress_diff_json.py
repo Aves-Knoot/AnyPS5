@@ -94,9 +94,10 @@ class FeatureTests(unittest.TestCase):
     def test_shared_source_cycle_is_rejected(self):
         candidate = [{"name": "A", "shared_sources": "B"}, {"name": "B", "shared_sources": "A"}]
 
-        result = self.compare_library_groups([], candidate)
-        self.assertEqual((result.returncode, result.stdout), (2, ""))
-        self.assertIn("shared-source cycle", result.stderr)
+        for before, after in (([], candidate), (candidate, [])):
+            result = self.compare_library_groups(before, after)
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertIn("shared-source cycle", result.stderr)
 
     def test_percentage_point_change_is_rounded_like_the_snapshot_percentages(self):
         base, head = self.root / "base.json", self.root / "head.json"

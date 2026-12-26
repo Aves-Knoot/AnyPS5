@@ -1497,6 +1497,23 @@ def summary(libraries, shaders, shader_source=None, open_pr_progress=None):
     ]) + "\n"
 
 
+def comparison_owners(groups):
+    direct = {name: group["shared_sources"] for name, group in groups.items() if "shared_sources" in group}
+    terminal = {}
+    for name in direct:
+        path = set()
+        owner = name
+        while owner in direct and owner not in terminal:
+            if owner in path:
+                raise ValueError(f"shared-source cycle at {owner!r}")
+            path.add(owner)
+            owner = direct[owner]
+        owner = terminal.get(owner, owner)
+        for wrapper in path:
+            terminal[wrapper] = owner
+    return {name: owner for name, owner in terminal.items() if owner in groups}
+
+
 def names(data, state, owners=None):
     owners = owners or {}
     return {(owners.get(g["name"], g["name"]), n) for g in data["groups"] for n in g.get(f"{state}_names", [])}
@@ -1527,9 +1544,11 @@ def small_delta(delta):
 
 
 def compare(title, column, unit, base, head):
-    owners = {g["name"]: g["shared_sources"] for g in head["groups"] if "shared_sources" in g}
+    groups = {g["name"]: g for g in head["groups"]}
+    owners = comparison_owners(groups)
     previous = {g["name"]: g.get("shared_sources") for g in base["groups"]}
-    shared = {(name, owner) for name, owner in owners.items() if previous.get(name) != owner}
+    shared = {(name, group["shared_sources"]) for name, group in groups.items()
+              if "shared_sources" in group and previous.get(name) != group["shared_sources"]}
     base_done, head_done = names(base, "done", owners), names(head, "done", owners)
     base_all, head_all = base_done | names(base, "todo", owners), head_done | names(head, "todo", owners)
     implemented, declared = head_done - base_done, head_all - base_all - head_done
@@ -1745,14 +1764,14 @@ def validate_snapshot(snapshot):
                 raise ValueError(f"{section}.{field} must be a non-negative integer")
         if "done" in data and "total" in data and data["done"] > data["total"]:
             raise ValueError(f"{section}.done must not exceed total")
-        seen = set()
+        seen = {}
         for index, group in enumerate(groups):
             location = f"{section}.groups[{index}]"
             if not isinstance(group, dict) or not isinstance(group.get("name"), str):
                 raise ValueError(f"{location} must be an object with a string name")
             if group["name"] in seen:
                 raise ValueError(f"{location}.name duplicates {group['name']!r}")
-            seen.add(group["name"])
+            seen[group["name"]] = group
             if "shared_sources" in group and not isinstance(group["shared_sources"], str):
                 raise ValueError(f"{location}.shared_sources must be a string")
             if section == "libraries":
@@ -1771,6 +1790,7 @@ def validate_snapshot(snapshot):
                 raise ValueError(f"{location} lists symbols as both done and todo")
             if "done_names" in group and not symbols["inert_names"] <= symbols["done_names"]:
                 raise ValueError(f"{location}.inert_names must be a subset of done_names")
+        comparison_owners(seen)
 
 
 def regenerate_isa_forms(xml):
