@@ -745,6 +745,19 @@ class CliTests(BundleFixture, unittest.TestCase):
                     self.assertIn(str(broken), err)
                     self.assertNotIn("Traceback", err)
 
+    def test_unknown_xml_encoding_names_the_invalid_bundle(self):
+        raw = b'<?xml version="1.0" encoding="X-INVALID"?><testsuite/>'
+        broken, valid = self.bundle(raw=raw), self.bundle()
+        for baseline, candidate in ((broken, valid), (valid, broken)):
+            with self.subTest(baseline=baseline):
+                code, out, err = self.cli(baseline, candidate)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn(f"{broken}: malformed JUnit", err)
+                self.assertNotIn("Traceback", err)
+        with self.assertRaisesRegex(ValueError, "malformed JUnit"):
+            subject.parse_bundle_junit(raw)
+
     def test_expected_heads_are_an_optional_pair(self):
         baseline, candidate = self.paired_bundles()
         out, err = io.StringIO(), io.StringIO()
