@@ -73,6 +73,32 @@ def timeline_sequence(command, header):
     return sequence
 
 
+def resolve_command_path(requested):
+    if os.path.basename(requested) in ("", ".", ".."):
+        raise ValueError(f"{requested} is a directory")
+    path = Path(requested)
+    seen = set()
+    while path.is_symlink():
+        if path in seen:
+            raise ValueError(f"symbolic link loop: {requested}")
+        seen.add(path)
+        directory, name = os.path.split(os.readlink(path))
+        if name in ("", ".", ".."):
+            raise ValueError(f"{requested} must point to a file")
+        parent = path.parent / directory
+        if not parent.is_dir():
+            raise ValueError(f"directory does not exist: {parent}")
+        if directory:
+            parent = parent.resolve(strict=True)
+        path = parent / name
+    if seen:
+        try:
+            Path(requested).stat()
+        except FileNotFoundError:
+            pass
+    return path
+
+
 def previous_sequence(path):
     try:
         with open(path, "rb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NONBLOCK", 0))) as source:
@@ -176,7 +202,7 @@ def main(argv=None):
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Queue a controller pulse for APS5_PAD_INPUT_FILE.")
-    parser.add_argument("path", type=Path)
+    parser.add_argument("path")
     parser.add_argument("button", help=f"a button name ({', '.join(BUTTONS)}), or several joined by '+' to press them together (for example l1+r1); release must be used alone")
     parser.add_argument("--hold-ms", type=int, default=300)
     parser.add_argument("--left-stick", type=int, nargs=2, metavar=("X", "Y"))
@@ -189,13 +215,10 @@ def main(argv=None):
     except argparse.ArgumentTypeError as error:
         parser.error(str(error))
     requested_path = args.path
-    if requested_path.is_symlink():
-        try:
-            args.path = requested_path.resolve()
-        except (OSError, RuntimeError) as error:
-            parser.error(str(error))
-        if args.path.is_symlink():
-            parser.error(f"symbolic link loop: {requested_path}")
+    try:
+        args.path = resolve_command_path(requested_path)
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
     if args.path.is_dir():
         parser.error(f"{requested_path} is a directory")
     if not args.path.parent.is_dir():

@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from pad_input import BUTTONS, COMMAND_FILE_BYTES, MAX_SEQUENCE, next_sequence, replace_command
+from pad_input import BUTTONS, COMMAND_FILE_BYTES, MAX_SEQUENCE, next_sequence, replace_command, resolve_command_path
 
 
 def load_timeline(path):
@@ -136,19 +136,12 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Queue a timed controller button sequence for APS5_PAD_INPUT_FILE.")
     parser.add_argument("timeline", type=Path)
-    parser.add_argument("path", type=Path)
+    parser.add_argument("path")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--gap-ms", type=int, default=200)
     args = parser.parse_args(argv)
     try:
-        path = args.path
-        if path.is_symlink():
-            try:
-                path = path.resolve()
-            except RuntimeError as error:
-                raise ValueError(f"symbolic link loop: {args.path}") from error
-            if path.is_symlink():
-                raise ValueError(f"symbolic link loop: {args.path}")
+        path = resolve_command_path(args.path)
         if os.path.realpath(args.timeline) == os.path.realpath(path) or (path.exists() and os.path.samefile(args.timeline, path)):
             raise ValueError("the command file must be separate from the timeline JSON")
         if path.is_dir():
@@ -158,7 +151,7 @@ def main(argv=None):
         document = load_timeline(args.timeline)
         text = compile_timeline(document, next_sequence(path), args.repeat, args.gap_ms)
         queue_timeline(path, text)
-    except (OSError, ValueError, RecursionError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         parser.exit(2, f"pad_timeline: {error}\n")
     write_stdout(f"Queued {len(text.splitlines()) - 1} timed events in {args.path}\n")
 
