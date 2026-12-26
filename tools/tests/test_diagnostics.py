@@ -127,6 +127,23 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(report["artifacts"][0]["artifact"], self.trace.name)
         self.assertEqual(report["errors"][0]["artifact"], broken.name)
 
+    def test_summary_worker_comparison_respects_totals_overflow(self):
+        worker, other = "queue worker 0x0", "queue worker 0x1"
+        before, after = self.folder / "before.jsonl", self.folder / "after.jsonl"
+        base = dict(SUMMARY, worker_busy_pct={worker: 50, other: 20})
+        before.write_text(json.dumps(base), encoding="utf8")
+        for overflow in (False, True):
+            candidate = dict(SUMMARY, worker_busy_pct={worker: 0, other: 25}, trace_dropped=True,
+                             trace_dropped_threads={worker: {"events_lost": 3, "totals_full": overflow}})
+            after.write_text(json.dumps(candidate), encoding="utf8")
+            with self.subTest(overflow=overflow):
+                row = self.cli("compare", before, after, code=7)["comparisons"][0]
+                self.assertEqual(row["native"]["candidate"]["worker_busy_pct"], candidate["worker_busy_pct"])
+                for name in (worker, other):
+                    self.assertEqual(row["metrics"]["cpu." + name], row["native"]["worker_busy_pct"][name])
+                self.assertEqual(row["metrics"]["cpu." + worker]["change_pct"], None if overflow else -100)
+                self.assertEqual(row["metrics"]["cpu." + other]["change"], 5)
+
     def test_worker_totals(self):
         threads = [{"thread": "worker", "busy_ms_per_frame": i, "wait_ms_per_frame": i + 1} for i in (1, 3)]
         for area in ("cpu", "gpu"):

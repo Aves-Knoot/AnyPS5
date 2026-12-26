@@ -175,9 +175,20 @@ def delta(baseline, candidate):
     return {"baseline": baseline, "candidate": candidate, "change": change, "change_pct": percent}
 
 
+def worker_busy_metrics(summary):
+    busy = summary.get("worker_busy_pct", {}).copy()
+    threads = summary.get("trace_dropped_threads", {})
+    if isinstance(threads, dict):
+        for name in busy.keys() & threads.keys():
+            if isinstance(threads[name], dict) and threads[name].get("totals_full") is True:
+                busy[name] = None
+    return busy
+
+
 def graphics_metrics(summary):
     track = summary.get("graphics_track")
-    if track is None:
+    threads = summary.get("trace_dropped_threads", {})
+    if track is None or any(thread.get("totals_full") for thread in threads.values()):
         return {name: None for name in GRAPHICS_LABELS}
     presents = summary["presents"]
     try:
@@ -211,9 +222,6 @@ def compare(baseline, candidate):
     after_phases = candidate["top_phases_ms_per_frame"]
     phases = {name: delta(phase_per_present(baseline, name), phase_per_present(candidate, name))
               for name in sorted(before_phases.keys() | after_phases.keys())}
-    before_workers, after_workers = baseline["worker_busy_pct"], candidate["worker_busy_pct"]
-    workers = {name: delta(before_workers.get(name), after_workers.get(name))
-               for name in sorted(before_workers.keys() | after_workers.keys())}
     before_graphics = graphics_metrics(baseline)
     after_graphics = graphics_metrics(candidate)
     graphics = {name: delta(before_graphics[name], after_graphics[name]) for name in GRAPHICS_LABELS}
@@ -239,11 +247,16 @@ def compare(baseline, candidate):
         notes.append("Graphics-track rates are per present; a capture without a graphics track is unknown, not zero.")
     if differences:
         notes.append("Recorded configuration differs; these measurements do not isolate the code change.")
-    for label, summary in (("baseline", baseline), ("candidate", candidate)):
+    before_workers, after_workers = map(worker_busy_metrics, (baseline, candidate))
+    for label, summary, busy in (("baseline", baseline, before_workers), ("candidate", candidate, after_workers)):
         threads = summary.get("trace_dropped_threads", {})
         totals_full = any(thread.get("totals_full", False) for thread in threads.values())
         if totals_full:
             notes.append(f"{label}: phase totals are incomplete because a thread's totals table overflowed.")
+            if "graphics_track" in summary:
+                notes.append(f"{label}: graphics rates are unavailable because totals overflow can omit graphics counters.")
+            if None in busy.values():
+                notes.append(f"{label}: worker busy time is unavailable for workers whose totals tables overflowed.")
         unbound = summary.get("owned_draw_counts", {}).get("OwnedDraw.unbound", 0)
         if unbound:
             notes.append(f"{label}: {unbound} unbound draw counts could not be attributed.")
@@ -257,6 +270,8 @@ def compare(baseline, candidate):
         missing = [key for key in (*CONTEXT, *OPTIONAL_STRINGS, *OPTIONAL_INTEGERS) if not summary.get(key)]
         if missing:
             notes.append(f"{label}: missing configuration: {', '.join(missing)}.")
+    workers = {name: delta(before_workers.get(name), after_workers.get(name))
+               for name in sorted(before_workers.keys() | after_workers.keys())}
     return {"baseline": baseline, "candidate": candidate, "configuration_differences": differences,
             "metrics_ms": metrics, "top_phases_ms_per_frame": phases, "worker_busy_pct": workers,
             "graphics_track": graphics, "notes": notes}

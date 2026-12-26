@@ -1,4 +1,5 @@
 import copy
+import csv
 from functools import lru_cache
 import io
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import performance_compare
+import performance_csv
 
 
 SUMMARY = {
@@ -273,6 +275,43 @@ class PerformanceCompareTests(unittest.TestCase):
                             self.assertEqual(f"{label}: trace events were dropped" in output, bool(events_lost))
                             if totals_full:
                                 self.assertNotIn("work included in phase totals", output)
+
+    def test_totals_overflow_does_not_imply_graphics_or_worker_improvement(self):
+        worker, other = "queue worker 0x0", "queue worker 0x1"
+        complete = dict(SUMMARY, graphics_track={"Graphics.Copy": 32}, worker_busy_pct={worker: 50, other: 20})
+        for track in ({}, {"Graphics.Copy": 4}):
+            partial = dict(SUMMARY, graphics_track=track, worker_busy_pct={worker: 0, other: 25},
+                           trace_dropped=True, trace_dropped_threads={
+                               worker: {"totals_full": True}, other: {"events_lost": 2}})
+            for label in ("baseline", "candidate"):
+                with self.subTest(track=track, label=label):
+                    before, after = (partial, complete) if label == "baseline" else (complete, partial)
+                    self.write(self.before, before)
+                    self.write(self.after, after)
+                    result = self.run_cli("--json")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report[label], partial)
+                    self.assertEqual(report["metrics_ms"]["mean_frame_ms"]["change"], 0)
+                    self.assertEqual(report["worker_busy_pct"][other]["change"], -5 if label == "baseline" else 5)
+                    for row in [report["worker_busy_pct"][worker], *report["graphics_track"].values()]:
+                        self.assertIsNone(row[label])
+                        self.assertIsNone(row["change"])
+                        self.assertIsNone(row["change_pct"])
+                    text = performance_compare.markdown(report)
+                    self.assertIn(f"{label}: graphics", text)
+                    self.assertIn("worker busy", text)
+                    rows = {row["name"]: row for row in csv.DictReader(io.StringIO(performance_csv.render_csv(report)))}
+                    for name, value in ((worker, 50), ("copies", 8)):
+                        cells = f"n/a | {value}.000" if label == "baseline" else f"{value}.000 | n/a"
+                        self.assertIn(f"| {name} | {cells} | n/a | n/a |", text)
+                        for key in (label, "change", "change_pct"):
+                            self.assertEqual(rows[name][key], "")
+
+        events_only = dict(partial, graphics_track={}, trace_dropped_threads={worker: {"events_lost": 2}})
+        report = performance_compare.compare(complete, events_only)
+        self.assertEqual(report["graphics_track"]["copies"]["change_pct"], -100)
+        self.assertEqual(report["worker_busy_pct"][worker]["change_pct"], -100)
 
     def test_trace_loss_and_totals_overflow_on_different_threads_are_both_reported(self):
         self.candidate.update(trace_dropped=True, trace_dropped_threads={
