@@ -533,6 +533,23 @@ class ObservationTests(BundleFixture, unittest.TestCase):
         self.assertEqual(report["cases"]["not_executed"]["transition"], "failed -> notrun")
         self.assertFalse(report["summary"]["execution_coverage_complete"])
 
+    def test_matrix_distinguishes_boolean_and_numeric_settings(self):
+        for left, right, changed in (
+            ({"feature": True}, {"feature": 1}, True),
+            ({"flags": [False]}, {"flags": [0]}, True),
+            ({"feature": True, "count": 1}, {"count": 1, "feature": True}, False),
+            (None, None, False),
+        ):
+            with self.subTest(left=left, right=right):
+                baseline = self.bundle(changes=lambda value: value.update(matrix=left))
+                candidate = self.bundle(changes=lambda value: value.update(matrix=right))
+                report = self.compare(baseline, candidate)
+                expected = [{"field": "matrix", "baseline": left, "candidate": right}] if changed else []
+                self.assertEqual(json.dumps(report["context"]["differences"], sort_keys=True),
+                                 json.dumps(expected, sort_keys=True))
+                self.assertEqual(any(gap["code"] == "context_differences" for gap in report["gaps"]), changed)
+                self.assertEqual(report["summary"]["observed_execution_complete"], not changed)
+
     def test_context_changes_and_nulls_are_reported(self):
         baseline = self.bundle()
         candidate = self.bundle(changes=lambda value: value["runner"].update(os="Windows", arch=None))
