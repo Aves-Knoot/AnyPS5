@@ -932,6 +932,41 @@ class CheckCompileDatabaseTests(CheckCompileFixture):
 
 
 class CheckCompileOutputTests(CheckCompileFixture):
+    def test_clang_syntax_checks_omit_auxiliary_output_options(self):
+        compiler = shutil.which("clang")
+        if compiler is None:
+            self.skipTest("Clang is required to check auxiliary outputs")
+        source = self.source("unit.c")
+        for name in ("unit.o", "-other file.d", "unit.json", "time trace.json"):
+            (self.build / name).write_bytes(b"previous build output")
+        preserved = {path: path.read_bytes() for path in self.build.iterdir()}
+        cases = (
+            ("arguments", ["-MD", "-dependency-file", "-other file.d"]),
+            ("command", ["-MMD", "-dependency-file", "-other file.d"]),
+            ("arguments", ["-ftime-trace"]),
+            ("command", ["-ftime-trace=time trace.json"]),
+            ("arguments", ["-ftime-trace", "-ftime-trace-granularity=10", "-ftime-trace-verbose"]),
+            ("command", ["-gen-cdb-fragment-path", "."]),
+            ("arguments", ["-gen-cdb-fragment-path", "-output dir"]),
+        )
+        for field, flags in cases:
+            with self.subTest(flags=flags):
+                arguments = [compiler, "-Werror", "-DVALUE=1", "-c", "-o", "unit.o", *flags, str(source)]
+                command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
+                entry = {"directory": str(self.build), "file": str(source),
+                         field: arguments if field == "arguments" else command}
+                self.assertEqual(check_compile.compilation_output(entry), "unit.o")
+                task = (source, source.name, self.build, [entry])
+                source.write_text("int x = VALUE;\n", encoding="utf-8")
+                self.assertEqual(check_compile.check_source(task), (1, 0, ""))
+                source.write_text("#error syntax_check_must_fail\n", encoding="utf-8")
+                checked, failed, diagnostics = check_compile.check_source(task)
+                self.assertEqual((checked, failed), (1, 1))
+                self.assertIn("syntax_check_must_fail", diagnostics)
+                self.assertEqual(set(self.build.iterdir()), set(preserved))
+                for path, content in preserved.items():
+                    self.assertEqual(path.read_bytes(), content)
+
     def test_dependency_options_do_not_make_syntax_checks_fail_or_rewrite_outputs(self):
         compiler = shutil.which("clang")
         if compiler is None:
