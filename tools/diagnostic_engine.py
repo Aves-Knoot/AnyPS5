@@ -584,6 +584,10 @@ def analyze_capture(path, options):
 def comparison_metrics(item):
     metrics = dict(item.get("performance", {}))
     for area in ("cpu", "gpu"):
+        if area == "cpu" and item.get("kind") == "summary":
+            workers = performance.worker_busy_metrics(item["metadata"][0])
+            metrics.update({"cpu." + name: value for name, value in workers.items()})
+            continue
         values = item.get(area, {})
         if not isinstance(values, dict):
             continue
