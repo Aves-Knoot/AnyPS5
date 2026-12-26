@@ -237,6 +237,22 @@ class SceErrorScanAndCliTests(unittest.TestCase):
         fac_json = json.loads(self.run_cli("--facility", "0x80BB", "--json"))
         self.assertEqual(len(fac_json), 2)
 
+    def test_root_level_sources_share_library(self):
+        self.root = self.root / "libSceBeta"
+        (self.root / "Export.cpp").write_text("constexpr int kErrorPending = 0x80BB0010;\n", encoding="utf-8")
+
+        aliases = json.loads(self.run_cli("--conflicts", "--json"))["code_conflicts"]
+        self.assertEqual(len(aliases), 1)
+        self.assertEqual(aliases[0]["library"], "libSceBeta")
+        self.assertEqual(aliases[0]["names"], ["SCE_BETA_ERROR_NOT_READY", "kErrorPending"])
+        rows = json.loads(self.run_cli("--facilities", "--json"))
+        self.assertEqual(rows[0]["libraries"], ["libSceBeta"])
+
+        output = subprocess.check_output(
+            [sys.executable, sce_error.__file__, "--root", ".", "--library", "Beta", "--json"],
+            cwd=self.root, timeout=30)
+        self.assertEqual({item["path"] for item in json.loads(output)}, {"Errors.hpp", "Export.cpp"})
+
     def test_cli_facilities_summary(self):
         rows = json.loads(self.run_cli("--facilities", "--json"))
         self.assertEqual([row["facility"] for row in rows], ["0x0AA", "0x0BB"])
