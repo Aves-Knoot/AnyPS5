@@ -704,18 +704,20 @@ byId('download').addEventListener('click', () => {
 });
 byId('copy').addEventListener('click', async () => {
     const request = ++saveRequest;
+    const preview = byId('preview');
+    let content;
     try {
-        const content = configurationText();
+        content = configurationText();
         const copiedMapping = mappingSnapshot();
         await navigator.clipboard.writeText(content);
         if (request !== saveRequest) return;
         savedConfiguration.mapping = copiedMapping;
         storeDraft();
-        setStatus('copied');
+        if (preview.value === content) setStatus('copied');
     } catch {
-        if (request !== saveRequest) return;
-        byId('preview').focus();
-        byId('preview').select();
+        if (request !== saveRequest || activeView !== 'configuration' || !content || preview.value !== content) return;
+        preview.focus();
+        preview.select();
         setStatus('clipboardFailed');
     }
 });
