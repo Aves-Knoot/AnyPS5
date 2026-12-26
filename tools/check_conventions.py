@@ -761,79 +761,58 @@ class Check:
         paths = {entry.partition(":")[2] for entry in result.stdout.split("\0") if entry}
         return {path for path in paths if PurePosixPath(path).suffix in extensions}
 
-    def switch_literals(self, paths, load):
+    def environment_literals(self, paths, load):
         reads = {}
         for path in sorted(paths):
-            text = env_reference.cpp_reads(load(path))
-            for reader, match in env_reference.line_reads(text):
-                if reader == "SwitchOn":
-                    reads.setdefault(match.group("name"), (path, text.count("\n", 0, match.start()) + 1))
+            raw = load(path)
+            if not any(prefix in raw for prefix in env_reference.PREFIXES):
+                continue
+            if path.endswith(".py"):
+                try:
+                    text = env_reference.python_reads(raw)
+                    names = {token.start for token in tokenize.generate_tokens(io.StringIO(text).readline)
+                             if token.type == tokenize.NAME and token.string in ("getenv", "environ")}
+                except (tokenize.TokenError, SyntaxError):
+                    continue
+            else:
+                text = env_reference.cpp_reads(raw)
+                names = None
+            for _, match in env_reference.line_reads(text):
+                line = text.count("\n", 0, match.start()) + 1
+                if names is not None and (line, match.start() - text.rfind("\n", 0, match.start()) - 1) not in names:
+                    continue
+                reads.setdefault(match.group("name"), (path, line))
         return reads
 
     def env_reference(self):
-        doc = "docs/dev/ENVIRONMENT.md"
-        added, removed, dropped = {}, set(), set()
-        path, number, in_hunk = "", 0, False
-        for line in git("diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative",
-                        "--find-renames", "--dst-prefix=b/", self.base, self.head, "--", ":(top)core", ":(top)tools", ":(top,exclude)tools/tests", f":(top){doc}").split("\n"):
-            if line.startswith("diff --git"):
-                path, in_hunk = "", False
-            elif line.startswith("@@"):
-                number = int(re.search(r"\+(\d+)", line).group(1)) - 1
-                in_hunk = True
-            elif in_hunk:
-                if path == doc:
-                    if line.startswith("-"):
-                        dropped.update(env_reference.documented_pattern(env_reference.PREFIXES).findall(line[1:]))
-                elif line.startswith("+"):
-                    number += 1
-                    for reader, match in env_reference.line_reads(line[1:]):
-                        if reader != "SwitchOn":
-                            added.setdefault(match.group("name"), (path, number))
-                elif line.startswith("-"):
-                    removed.update(match.group("name") for reader, match in env_reference.line_reads(line[1:])
-                                   if reader != "SwitchOn")
-            elif line.startswith("+++ b/"):
-                path = line[6:].removesuffix("\t")
-        changed_core = {path for path in self.status.keys() | self.renamed_from
-                        if path.startswith("core/") and PurePosixPath(path).suffix in ENV_CPP}
-        head_switches = self.environment_source_paths(self.head, ("SwitchOn",), ENV_CPP) if changed_core or dropped else set()
-        base_switches = self.environment_source_paths(self.base, ("SwitchOn",), ENV_CPP) if changed_core else set()
-        previous = self.switch_literals(base_switches & changed_core, lambda path: git("show", f"{self.base}:{path}"))
-        current = self.switch_literals(head_switches & changed_core, self.show)
-        removed_switches = previous.keys() - current.keys()
-        removed.update(removed_switches)
-        for name in current.keys() - previous.keys():
-            added.setdefault(name, current[name])
+        doc = env_reference.DOC
+        pattern = env_reference.documented_pattern(env_reference.PREFIXES)
+        documented = set(pattern.findall(self.show(doc))) if doc in self.tree else set()
+        dropped = set()
+        if doc in self.renamed_from or self.status.get(doc) in ("M", "D", "T"):
+            dropped = set(pattern.findall(git("show", f"{self.base}:{doc}"))) - documented
+        changed = {path for path in self.status.keys() | self.renamed_from
+                   if path.startswith(("core/", "tools/")) and not path.startswith(env_reference.FIXTURE_PREFIXES)
+                   and PurePosixPath(path).suffix in env_reference.EXTENSIONS}
+        before = {path for path in changed if self.status.get(path) not in ("A", "R")}
+        previous = self.environment_literals(before, lambda path: git("show", f"{self.base}:{path}"))
+        current = self.environment_literals(changed & self.objects.keys(), self.show)
+        removed = previous.keys() - current.keys()
+        added = {name: current[name] for name in current.keys() - previous.keys()}
         if not added and not removed and not dropped:
             return
         reads = set()
-        need_reads = sorted(removed | dropped)
-        verify_in_source = removed | dropped
-        if need_reads:
-            patterns = [arg for name in need_reads for arg in ("-e", name)] if len(need_reads) <= 64 else ["-e", "APS5_", "-e", "ANYPS5_"]
-            result = subprocess.run(["git", "grep", "--no-color", "-nF", "--full-name", *patterns,
-                                     self.head, "--", ":(top)core", ":(top)tools", ":(top,exclude)tools/tests"],
-                                    capture_output=True, encoding="utf-8", errors="replace")
-            for line in result.stdout.split("\n"):
-                reads.update(match.group("name") for reader, match in env_reference.line_reads(line)
-                             if reader != "SwitchOn" and match.group("name") not in verify_in_source)
-        missing = verify_in_source - reads
+        missing = removed | dropped
         if missing:
             tokens = sorted(missing) if len(missing) <= 64 else env_reference.PREFIXES
-            paths = self.environment_source_paths(self.head, tokens, ENV_CPP | {".py"})
+            paths = self.environment_source_paths(self.head, tokens, env_reference.EXTENSIONS)
             self.read(paths)
-            for source in paths:
-                strip_comments = env_reference.python_reads if PurePosixPath(source).suffix == ".py" else env_reference.cpp_reads
-                text = strip_comments(self.show(source))
-                reads.update(match.group("name") for _, match in env_reference.line_reads(text))
-        if set(need_reads) - reads:
+            reads.update(self.environment_literals(paths, self.show))
+        if missing - reads:
             readers = self.environment_source_paths(self.head, env_reference.IDENTIFIER_READERS, ENV_CPP)
             candidates = [PurePosixPath(path) for path in self.objects if path.startswith("core/") and PurePosixPath(path).suffix in ENV_CPP]
             reads.update(env_reference.reads_with_includes(
                 map(PurePosixPath, readers), candidates, lambda path: self.show(path.as_posix())))
-        pattern = env_reference.documented_pattern(env_reference.PREFIXES)
-        documented = set(pattern.findall(self.show(doc))) if doc in self.tree else set()
         if git("ls-tree", "--full-tree", "--name-only", self.target, "--", doc).strip() == doc:
             documented |= set(pattern.findall(git("show", f"{self.target}:{doc}"))) - dropped
         for name, (source, line) in sorted(added.items()):
