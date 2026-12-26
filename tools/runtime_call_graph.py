@@ -3,6 +3,7 @@ import heapq
 import json
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -104,10 +105,13 @@ def validate_graph(value, path, *, limit=None, consumer=None, provider=None, lib
     return {"version": 1, "total_calls": total_calls, "dropped_callsite_events": dropped, "edges": ordered}
 
 
-def _image_label(image):
+def _image_label(image, addresses):
     if image["module"] is None:
         return "<unresolved> (" + image.get("address", "") + ")"
-    return image["module"] + "+" + image["offset"]
+    label = image["module"] + "+" + image["offset"]
+    if len(addresses[image["module"], image["offset"]]) > 1:
+        label += " (" + image["address"] + ")"
+    return label
 
 
 def _cell(value):
@@ -125,6 +129,11 @@ def report(graph, limit=None, consumer=None, provider=None, library=None, unreso
     edges = graph["edges"]
     if limit is not None or consumer is not None or provider is not None or library is not None or unresolved_only:
         edges = _select_edges(graph, limit, consumer, provider, library, unresolved_only)
+    addresses = defaultdict(set)
+    for edge in edges:
+        for image in (edge["consumer"], edge["provider"]):
+            if image["module"] is not None:
+                addresses[image["module"], image["offset"]].add(image["address"])
     calls = sum(edge["calls"] for edge in edges)
     lines = ["# Runtime import provider graph", "",
              f"{calls} calls across {len(edges)} shown edges; {graph['dropped_callsite_events']} callsite events were not recorded.", "",
@@ -132,8 +141,8 @@ def report(graph, limit=None, consumer=None, provider=None, library=None, unreso
     for edge in edges:
         imported = edge["import"]
         import_label = imported["library"] + " / " + imported["name"]
-        lines.append("| " + str(edge["calls"]) + " | " + _cell(_image_label(edge["consumer"])) + " | " +
-                     _cell(import_label) + " | " + _cell(_image_label(edge["provider"])) + " |")
+        lines.append("| " + str(edge["calls"]) + " | " + _cell(_image_label(edge["consumer"], addresses)) + " | " +
+                     _cell(import_label) + " | " + _cell(_image_label(edge["provider"], addresses)) + " |")
     return "\n".join(lines) + "\n"
 
 
