@@ -162,6 +162,20 @@ class FrameDiagnosticTests(unittest.TestCase):
         counts = trace_digest.batch_delays(trace, trace.frames(None), 0)
         self.assertEqual((counts["gaps"], counts["negative_gaps"], counts["negative"]), ([], [], 273))
 
+    def test_batch_delays_at_fractional_boundaries(self):
+        events = [dict(ph="i", name="present", ts=t, args=dict(present=i))
+                  for i, t in enumerate([0, 10000.120, 30000])]
+        events.append({"ph": "M", "tid": 3, "name": "thread_name", "args": {"name": "gpu"}})
+        for duration, start, gap, shift in [(4970.119, 10000.120, 0, 0), (11071.013, 16101.014, 0, 0),
+                                            (4970.118, 10000.120, 0.000001, 1), (4970.119, 10000.119, -0.000001, -1)]:
+            with self.subTest(duration=duration, start=start):
+                trace = trace_digest.Trace([*events, dict(complete(1, "record", 5030.001, duration), args={"batch": 1}),
+                                            dict(complete(3, "batch", start, 100), args={"batch": 1})])
+                result = trace_digest.frame_diagnostics(trace, None, 10, 1)["batches"]
+                self.assertEqual(result["negative"], int(gap < 0))
+                row = result["negative_gaps" if gap < 0 else "gaps"][0]
+                self.assertEqual((row["frame_shift"], row["gap_ms"]), (shift, gap))
+
     def test_frame_shift_at_present_and_capture_end(self):
         trace = trace_digest.Trace([*EVENTS, {"ph": "M", "tid": 3, "name": "thread_name", "args": {"name": "gpu"}}])
         trace.batched = [

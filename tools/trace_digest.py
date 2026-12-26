@@ -1117,15 +1117,20 @@ def batch_delays(trace, frames, top):
     recorded = {}
     batches = {}
     duplicates = set()
-    starts = [frame[1] for frame in frames]
+    starts = [decimal.Decimal(str(frame[1])) for frame in frames]
+    capture_end = decimal.Decimal(str(frames[-1][2])) if frames else None
     for tid, ts, duration, name, batch in trace.batched:
-        if trace.name(tid) != "gpu":
-            if batch not in recorded or ts + duration > recorded[batch][0]:
-                recorded[batch] = (ts + duration, tid, name, ts)
-        elif name == "batch":
+        is_gpu = trace.name(tid) == "gpu"
+        if is_gpu and name != "batch":
+            continue
+        begin = decimal.Decimal(str(ts))
+        finish = begin + decimal.Decimal(str(duration))
+        if is_gpu:
             if batch in batches:
                 duplicates.add(batch)
-            batches[batch] = (ts, ts + duration)
+            batches[batch] = (begin, finish)
+        elif batch not in recorded or finish > recorded[batch][0]:
+            recorded[batch] = (finish, tid, name, begin)
     gaps = []
     negative = []
     unmatched = 0
@@ -1138,12 +1143,12 @@ def batch_delays(trace, frames, top):
         finish, tid, name, begin = recorded[batch]
         cpu = bisect.bisect_right(starts, finish) - 1
         gpu = bisect.bisect_right(starts, start) - 1
-        inside = min(cpu, gpu) >= 0 and max(start, finish) < frames[-1][2]
+        inside = min(cpu, gpu) >= 0 and max(start, finish) < capture_end
         row = {"batch": batch, "thread": trace.name(tid), "tid": tid, "name": name,
-               "cpu_end_ms": finish / 1000, "gpu_start_ms": start / 1000,
-               "gap_ms": (start - finish) / 1000, "frame_shift": gpu - cpu if inside else None}
+               "cpu_end_ms": float(finish / 1000), "gpu_start_ms": float(start / 1000),
+               "gap_ms": float((start - finish) / 1000), "frame_shift": gpu - cpu if inside else None}
         if start < finish:
-            row.update(cpu_start_ms=begin / 1000, gpu_end_ms=end / 1000, gpu_finished_before_cpu=end <= begin)
+            row.update(cpu_start_ms=float(begin / 1000), gpu_end_ms=float(end / 1000), gpu_finished_before_cpu=end <= begin)
             negative.append(row)
         else:
             gaps.append(row)
