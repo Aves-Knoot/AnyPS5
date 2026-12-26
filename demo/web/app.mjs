@@ -24,6 +24,7 @@ let completedResult;
 let patchRead;
 let logs = [];
 let release;
+let conversionRelease;
 let progressState = null;
 const canSaveZip = typeof window.showSaveFilePicker === "function" && window.isSecureContext;
 const folderLocks = window.navigator?.locks;
@@ -267,7 +268,7 @@ async function fail(value, { keepInspection = false, patchError = false, input }
       phase: $("phase").textContent,
       input: input ?? $("current-file").textContent,
       target: document.querySelector('input[name="target"]:checked').value,
-      release,
+      release: conversionRelease ?? release,
       log: logs.slice()
     }
   };
@@ -330,6 +331,9 @@ async function fail(value, { keepInspection = false, patchError = false, input }
 async function onMessage({ data }, currentWorker) {
   if (currentWorker !== worker || failing) return;
   try {
+    if (data.type === "libraries" || data.type === "complete") {
+      conversionRelease = { tag: data.release, revision: data.revision };
+    }
     if (data.type === "progress") {
       if (data.message) {
         const entry = `${data.appName ? `${data.appName}: ` : ""}${data.message.trim()}`;
@@ -473,6 +477,7 @@ function renderResult() {
 
 async function selectInputs(inputs) {
   if (working || !supported || !inputs.length) return;
+  conversionRelease = undefined;
   if (inputs.some(input => !input.files && !input.name.toLowerCase().endsWith(".zip")) || (inputs.length > 1 && inputs.some(input => input.files))) {
     await fail(() => translate(locale, "batchZipOnly"), { input: inputs.map(item => item.name).filter(Boolean).join(", ") });
     return;
