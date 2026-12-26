@@ -35,6 +35,7 @@ KNOWN_UNRUN = set()
 SANITIZER_SKIPPED_LIBRARIES = {"libSceAddressSanitizer"}
 SET_VARIABLE = re.compile(r'^[ \t]*set\(\s*(\w+)\s+"?([^"\s()]+)"?\s*\)', re.M | re.I)
 VARIABLE = re.compile(r"\$\{(\w+)\}")
+FOREACH_ITEMS = re.compile(r'\s*\w+\s+IN\s+ITEMS(?:\s+(?:[\w.]+|"[\w.]+"))*\s*\)')
 SCRIPT = re.compile(r"(?<![\w./-])(?:[\w.-]+/)*test_\w+\.py(?![\w./-])")
 EXPORTED = re.compile(r"\bAPS5_VABI\s+[A-Za-z_]\w*\s*\([^;{}]*\)\s*(?:noexcept\s*)?(?:->\s*[^;{]+)?(?:try\s*)?\{")
 INCLUDED_SOURCE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+\.cpp)"', re.M)
@@ -326,6 +327,10 @@ def commands(content):
             continue
         name = command.group(1).lower()
         if name in SCOPE_START or name.removeprefix("end") in SCOPE_START or name in {"else", "elseif"}:
+            if name == "foreach" and (loop := FOREACH_ITEMS.match(content, command.end())):
+                parsed_until = loop.end()
+                yield name, [item.strip('"') for item in loop[0][:-1].split()]
+                continue
             depth = 1
             for paren in _PAREN.finditer(code, command.end()):
                 depth += 1 if paren.group() == "(" else -1
@@ -604,11 +609,14 @@ def run_scripts(root, files, invocations=None):
     for name in files:
         if name.endswith("CMakeLists.txt") or name.endswith(".cmake"):
             content = source_path(root_path, name).read_text(encoding="utf-8", errors="replace")
+            loops = {}
             tests = []
             scopes = []
             for index, (command, arguments) in enumerate(commands(content)):
                 if command in SCOPE_START:
                     scopes.append((index, index, command))
+                    if command == "foreach":
+                        loops[index] = arguments
                 elif command.removeprefix("end") in SCOPE_START:
                     if scopes:
                         scopes.pop()
@@ -627,6 +635,14 @@ def run_scripts(root, files, invocations=None):
                     else:
                         test_name = arguments[0]
                         arguments = arguments[1:]
+                    loop = next((loops[scope] for scope, _, kind in reversed(scopes) if kind == "foreach"), None)
+                    if loop:
+                        variable = "${" + loop[0] + "}"
+                        if len(loop) == 3 or any(variable in argument for argument in arguments):
+                            for item in loop[3:]:
+                                expanded = [argument.replace(variable, item) for argument in arguments]
+                                tests.append([test_name, expanded, ("", False), scopes[:]])
+                            continue
                     tests.append([test_name, arguments, ("", False), scopes[:]])
                 elif command in {"set_tests_properties", "set_property"}:
                     for names, mode, value in disabled_properties(command, arguments):
