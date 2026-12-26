@@ -37,9 +37,12 @@ LIBRARY_ORACLE_TESTS = tuple(f"library_oracle_{family}" for family in ("agc", "a
 LIBRARY_ORACLE_OFFLINE = r"skipped, the \w+ measurements are not cached and could not be downloaded: .+"
 
 ENVIRONMENT_LOADER_RETENTION = "environment binding: skipped unload checks because the platform loader retained libkernel; fallback detachment was not verified"
+OTHER_SKIP_REASON = re.compile(r"\bskipping:|" + re.escape(ENVIRONMENT_LOADER_RETENTION), re.IGNORECASE)
 
 
 def device_limitations(output, patterns):
+    if OTHER_SKIP_REASON.search(output):
+        return False
     reasons = [f"skipped, {match.group(1)}" for line in output.splitlines() if (match := SKIP_REASON.search(line))]
     return bool(reasons) and all(any(pattern.search(reason) for pattern in patterns) for reason in reasons)
 
@@ -48,7 +51,7 @@ SYMLINK_PRIVILEGE_TESTS = tuple(f"guest_kernel_sys_paths_{case}{suffix}" for cas
 
 
 def symlink_privilege_limitation(name, output):
-    if name not in SYMLINK_PRIVILEGE_TESTS:
+    if name not in SYMLINK_PRIVILEGE_TESTS or OTHER_SKIP_REASON.search(output):
         return False
     reasons = [match.group(0).strip() for line in output.splitlines() if (match := SKIP_REASON.search(line))]
     return bool(reasons) and all(reason == "SKIP: Windows symbolic-link privileges unavailable" for reason in reasons)
@@ -76,7 +79,7 @@ def high_refresh_limitation(output):
 
 
 def environment_loader_retention(output):
-    reasons = [line.strip() for line in output.splitlines() if re.search(r"\bskipp(?:ed|ing)\b", line, re.IGNORECASE)]
+    reasons = [line.strip() for line in output.splitlines() if re.search(r"\b(?:skip:|skipp(?:ed|ing)\b)", line, re.IGNORECASE)]
     return reasons == [ENVIRONMENT_LOADER_RETENTION]
 
 
