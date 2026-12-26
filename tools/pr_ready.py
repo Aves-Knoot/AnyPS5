@@ -150,11 +150,13 @@ def pull(node):
 def latest_checks(checks):
     latest = {}
     for check in checks:
+        if check["name"] in BOT_CHECKS and check["source"][:2] == ("run", "github-actions"):
+            continue
         key = check["name"], check["source"]
         if key not in latest or check["id"] > latest[key]["id"]:
             latest[key] = check
-    return [check for check in latest.values() if check["name"] not in BOT_CHECKS
-            and (check["name"], check["conclusion"]) != (IMPORT_CHECK, "action_required")]
+    return [check for check in latest.values()
+            if (check["name"], check["conclusion"]) != (IMPORT_CHECK, "action_required")]
 
 
 def blockers(pr, base="main"):
