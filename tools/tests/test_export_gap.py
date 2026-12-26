@@ -205,10 +205,12 @@ class ExportGapTests(unittest.TestCase):
             table = tables / (MODULE + ".c")
             table.write_text(
                 f'#define UNUSED_LOOKUP {splice}sprx_dlsym(__handle, "{macro}", &slot)\n'
+                f'/* local */ #define LOCAL sprx_dlsym(__handle, "{macro}", &slot)\n'
                 f'const char *quoted = "sprx_dlsym(__handle, \\"{quoted}\\", &slot)";\n'
                 f'const char *raw = R"(sprx_dlsym(__handle, "{raw}", &slot))";\n'
                 f'const char *multiline_raw = R"(sprx_dlsym(__handle, "{raw}", &slot)\n'
                 '#define NOT_A_DIRECTIVE )";\n'
+                f'/* unused\n   lookup */ #define OTHER {splice}sprx_dlsym(__handle, "{macro}", &slot)\n'
                 f'// sprx_dlsym(__handle, "{commented}", &slot);\n'
                 f'/* sprx_dlsym(__handle, "{blocked}", &slot); */\n'
                 f'// a continued comment {splice}sprx_dlsym(__handle, "{continued}", &slot);\n'
