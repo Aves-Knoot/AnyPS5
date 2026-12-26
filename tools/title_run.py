@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import pad_input
 import pad_timeline
-import run_report_summary
 import unwrap_self
 from audit_dump import comparison_path
 from package_release import native_auxiliary_runtimes, windows_runtime
@@ -388,9 +387,11 @@ def copy_companions(work, run_dir, report):
     try:
         if linked_path(recipe_path) or not recipe_path.is_file():
             return
+        from run_report_summary import validate_recipe
+
         data = recipe_path.read_bytes()
         recipe = load_json(data.decode("utf-8-sig"), recipe_path)
-        run_report_summary.validate_recipe(recipe)
+        validate_recipe(recipe)
         if section(recipe, "run").get("id") != run_id:
             return
         destination = run_dir / recipe_path.name
