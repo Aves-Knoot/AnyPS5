@@ -49,7 +49,7 @@ def run_main(runner, root, extra=(), performance_result=None, smoke_result=None,
             mock.patch.object(runner, "reset_work"), \
             mock.patch.object(runner, "prepare", return_value=work / "app.exe" if relink else None) as prepare, \
             mock.patch.object(runner, "run_performance_title", return_value=performance_result or {"state": "complete"},
-                              side_effect=performance_result if isinstance(performance_result, BaseException) else None) as performance, \
+                              side_effect=None if isinstance(performance_result, dict) else performance_result) as performance, \
             mock.patch.object(runner, "run_title", side_effect=lambda *arguments, **keywords: dict(smoke)) as legacy, \
             mock.patch.object(performance_console, "InteractiveConsole", return_value=console, side_effect=console_failure) as console_constructor, \
             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -479,6 +479,20 @@ class PerformanceMainTests(PerformanceFixture, unittest.TestCase):
             self.assertEqual(recorded["reason"], run["reason"])
             if console_error is not None:
                 result["performance"].assert_not_called()
+
+    def test_performance_phase_error_matches_saved_capture(self):
+        for phase, effects in (("warmup", [OSError("launch unavailable")]),
+                               ("capture", [{"state": "completed"}, RuntimeError("restart failed")])):
+            with self.subTest(phase=phase), mock.patch.object(self.runner, "performance_phase", side_effect=effects):
+                result = run_main(self.runner, self.root / phase,
+                    ["--profile", "performance", "--trace-frames", "2:5", "--scene", "scene"],
+                    performance_result=self.runner.run_performance_title)
+                self.assertEqual(result["code"], 1)
+                run = result["summary"]["titles"]["PPSA00001"]["runs"][0]
+                self.assertEqual(run["state"], "invalid")
+                self.assertEqual(run["reason"], str(effects[-1]))
+                report = result["report_directory"] / "PPSA00001/run1/capture.json"
+                self.assertEqual(json.loads(report.read_text(encoding="utf-8")), {k: v for k, v in run.items() if k != "run"})
 
     def test_main_exit_fails_unfinished_capture(self):
         for state in ("incomplete", "invalid"):

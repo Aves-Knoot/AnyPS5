@@ -42,6 +42,7 @@ KILLED_EXIT = 1
 STOP_SIGNALS = ("SIGBREAK", "SIGINT") if os.name == "nt" else ("SIGTERM", "SIGINT")
 LOCKED_ERRORS = (5, 32, 33, 145)
 LOCKED_SECONDS = 30
+INVALID_CAPTURE_ERRORS = (OSError, RuntimeError, ValueError)
 cancellation = {"deferred": 0, "pending": False}
 
 
@@ -1580,6 +1581,8 @@ def run_performance_title(executable, work, run_dir, seconds, extra_env, window_
                 result = performance_phase(executable, work, env, console, seconds, pad,
                                            (run_dir, window_kind, window, title_id, content_version))
             result.update(console=console.provenance, warmup=warmed)
+    except INVALID_CAPTURE_ERRORS:
+        raise
     except BaseException as error:
         result = {"state": "incomplete", "reason": "interrupted" if isinstance(error, KeyboardInterrupt)
                   else "capture failed: " + type(error).__name__}
@@ -1898,7 +1901,7 @@ def run_cli(argv, capture_resources):
                     result = run_performance_title(executable, work, output / title_id / f"run{number}", seconds,
                         entry.get("env", {}), args.capture_kind, args.capture_window, args.scene,
                         args.warmup_seconds, title_id, found[title_id]["version"], entry.get("pad"), console=capture_console)
-                except (OSError, RuntimeError, ValueError) as error:
+                except INVALID_CAPTURE_ERRORS as error:
                     result = {"state": "invalid", "reason": str(error), "warnings": []}
                     destination = output / title_id / f"run{number}"
                     destination.mkdir(exist_ok=True)
