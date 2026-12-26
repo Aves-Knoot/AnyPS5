@@ -339,6 +339,31 @@ void priority() {
     check(grid.edit == PadEdit::Insert && grid.text == u"g", "a key the grid activates outranks the shortcuts");
 }
 
+void gridShortcutTiming() {
+    for (const auto& [button, edit] : {std::pair{PadButtonTriangle, PadEdit::Insert}, std::pair{PadButtonSquare, PadEdit::Backspace},
+                                       std::pair{PadButtonL1, PadEdit::CaretLeft}, std::pair{PadButtonR1, PadEdit::CaretRight}}) {
+        Driver pad;
+        pad.Step(0);
+        check(pad.Step(PadButtonCross | button).text == u"g", "the grid wins on the shortcut edge");
+        check(pad.Step(button).edit == PadEdit::None, "releasing Cross does not fire a held shortcut");
+        check(pad.Step(button, 128, 128, 0, 0.258).edit == PadEdit::None, "the shortcut waits through 274 ms");
+        const auto repeated = pad.Step(button, 128, 128, 0, 0.002);
+        check(repeated.edit == edit && (button != PadButtonTriangle || repeated.text == u" "), "the shortcut repeats 276 ms after the edge");
+        pad.Step(0);
+        check(pad.Step(button).edit == edit, "a fresh shortcut press acts immediately");
+    }
+    for (const auto release : {0, 120}) {
+        Driver pad;
+        pad.Step(0);
+        pad.Step(PadButtonL2, 128, 128, 255);
+        check(pad.Step(PadButtonCross, 128, 128, release).text == u"G", "the grid uses the one-shot shift");
+        PadKeyboardNoteInsert(pad.state, true);
+        pad.Step(PadButtonL2, 128, 128, 255);
+        check(pad.state.caseState == (release == 0 ? PadKeyboardCase::Upper : PadKeyboardCase::Lower),
+              "a release during grid activation rearms Shift only below the trigger threshold");
+    }
+}
+
 void controllerDisabled() {
     Driver pad({false});
     pad.Step(0);
@@ -372,6 +397,7 @@ int main() {
         {"navigation", navigation},
         {"repeats only editing keys", repeatsOnlyEditingKeys},
         {"priority", priority},
+        {"grid shortcut timing", gridShortcutTiming},
         {"controller disabled", controllerDisabled},
         {"initial pages", initialPages},
     };
