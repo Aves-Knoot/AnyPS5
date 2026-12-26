@@ -273,6 +273,8 @@ def unbuilt_exports(root, sources, skipped=()):
             continue
         for name in INCLUDED_SOURCE.findall(cpp_source(text, keep_strings=True)):
             included = (source.parent / name).resolve()
+            if name.startswith("prx/") and not included.is_file():
+                included = (prx.parent / name).resolve()
             if included not in built_sources and included.is_file():
                 built_sources.add(included)
                 pending.append(included)
