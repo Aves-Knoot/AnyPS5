@@ -1226,20 +1226,27 @@ def form_label(form):
 
 
 def still_needed(source):
-    forms = source["forms"]
-    plain, dpp = ("base", "vop3"), ("dpp16", "dpp8")
+    def lists(forms):
+        plain, dpp = ("base", "vop3"), ("dpp16", "dpp8")
 
-    def groups(kind, selected):
-        return [(form_label(f), f[kind]) for f in forms if f[kind] and f["form"] in selected]
+        def groups(kind, selected):
+            return [(form_label(f), f[kind]) for f in forms if f[kind] and f["form"] in selected]
 
-    lists = [(heading, found) for heading, found in (
-        (f'Instruction forms not decoded ({sum(len(f["missing"]) for f in forms if f["form"] in plain)})', groups("missing", plain)),
-        (f'DPP forms not decoded ({sum(len(f["missing"]) for f in forms if f["form"] in dpp)})', groups("missing", dpp)),
-        (f'Decoded, no translator case ({sum(len(f["untranslated"]) for f in forms)})', groups("untranslated", plain + dpp)),
-    ) if found] or [("Every instruction form is decoded and translated", [])]
+        return [(heading, found) for heading, found in (
+            (f'Instruction forms not decoded ({sum(len(f["missing"]) for f in forms if f["form"] in plain)})', groups("missing", plain)),
+            (f'DPP forms not decoded ({sum(len(f["missing"]) for f in forms if f["form"] in dpp)})', groups("missing", dpp)),
+            (f'Decoded, no translator case ({sum(len(f["untranslated"]) for f in forms)})', groups("untranslated", plain + dpp)),
+        ) if found] or [("Every instruction form is decoded and translated", [])]
+
+    gfx1013 = source.get("profiles", {}).get("gfx1013")
+    if gfx1013:
+        sections = [("gfx1013 reference forms still needed", lists(gfx1013["forms"])),
+                    ("RDNA2 reference forms still needed", lists(source["forms"]))]
+    else:
+        sections = [("Instruction forms still needed", lists(source["forms"]))]
     formats = source["formats"]
     return {
-        "lists": lists,
+        "sections": sections,
         "throws": (source["unsupported_throws"], [(a["name"], a["count"]) for a in source["throw_areas"]]),
         "formats": [("Sampled", formats["sampled"], formats["total"]), ("Typed buffer", formats["buffer"], formats["total"]),
                     ("Vulkan host format", formats["host"], formats["total"])],
@@ -1264,8 +1271,7 @@ def still_needed_svg(source, top, left_top):
     data = still_needed(source)
     right = PANEL_WIDTH + GAP
     total, areas = data["throws"]
-    parts = [text(4, left_top + 21, f"Unsupported-throw sites by area ({total})", 16),
-             text(right + 4, top + 21, "Instruction forms still needed", 16)]
+    parts = [text(4, left_top + 21, f"Unsupported-throw sites by area ({total})", 16)]
     y = left_top + HEADER
     for name, count in areas:
         parts += bar_row(0, y, name, count, total, THROW_COLOR)
@@ -1277,18 +1283,21 @@ def still_needed_svg(source, top, left_top):
         parts += bar_row(0, y, label, count, of, FORMAT_COLOR, f"{count}/{of}")
         y += ROW
     left_end = y
-    y = top + HEADER
-    for heading, groups in data["lists"]:
-        parts.append(plain_text(right + 4, y + 11, heading, 13))
-        y += ROW
-        for label, names in groups:
-            rows = textwrap.wrap(", ".join(names), NAMES_WIDTH) or [""]
-            parts.append(plain_text(right + 12, y + 11, label, 11))
-            for row in rows:
-                parts.append(plain_text(right + NAMES_LEFT + 20, y + 11, row, 11, family="monospace"))
-                y += 15
-            y += 3
-        y += 8
+    y = top
+    for title, lists in data["sections"]:
+        parts.append(text(right + 4, y + 21, title, 16))
+        y += HEADER
+        for heading, groups in lists:
+            parts.append(plain_text(right + 4, y + 11, heading, 13))
+            y += ROW
+            for label, names in groups:
+                rows = textwrap.wrap(", ".join(names), NAMES_WIDTH) or [""]
+                parts.append(plain_text(right + 12, y + 11, label, 11))
+                for row in rows:
+                    parts.append(plain_text(right + NAMES_LEFT + 20, y + 11, row, 11, family="monospace"))
+                    y += 15
+                y += 3
+            y += 8
     y = max(left_end, y) + 6
     parts.append(plain_text(4, y + 10, "Still needed (counted from the code, not from playing games)", 11))
     return parts, y + 20
@@ -1314,8 +1323,7 @@ def render(libraries, shaders, shader_source=None):
             top += row
         else:
             body += treemap("Shader forms decoded", shader_forms_panel(shader_source), 0, top)
-        needed = {**shader_source, **gfx1013} if gfx1013 else shader_source
-        panel, height = still_needed_svg(needed, top, top + row)
+        panel, height = still_needed_svg(shader_source, top, top if gfx1013 else top + row)
         body += panel
     else:
         body += treemap("GPU shader instructions", shaders, 0, top)
@@ -1369,7 +1377,6 @@ def shader_source_badge(source):
 
 def gfx1013_section(source):
     instructions, dpp = source["instructions"], source["dpp"]
-    missing = [(form_label(form), form["missing"]) for form in source["forms"] if form["missing"]]
     return "\n".join([
         "<h2>gfx1013 reference shader coverage</h2>",
         "<table><tr><th>Measure</th><th>Count</th><th>Of</th></tr>",
@@ -1381,9 +1388,6 @@ def gfx1013_section(source):
         "The PS5 uses gfx1013, but this public-source profile is not a complete console ISA or hardware verification. "
         "Literal positions, SDWA selectors and NSA operand layouts are not separate forms. "
         "Decoded means opcode-table recognition; a translator case does not establish correct execution.</p>",
-        "<h3>gfx1013 reference forms not decoded</h3>",
-        "<table>" + "".join(f"<tr><td>{escape(label)}</td><td class='names'><code>{escape(', '.join(names))}</code></td></tr>"
-                             for label, names in missing) + "</table>" if missing else "<p>Every reference form is decoded.</p>",
     ])
 
 
@@ -1399,13 +1403,14 @@ def still_needed_html(source):
             f'<h3>Image formats (of {data["formats"][0][2]})</h3>', "<table>", *bar_rows(data["formats"], FORMAT_COLOR), "</table>",
             f'<p>Formats are counted from <a href="{SOURCE}/core/libs/prx/libSceAgcDriver/Graphics/src/TextureFormat.cpp">TextureFormat.cpp</a> '
             "and the recompiler's format tables: sampled and typed-buffer formats the recompiler handles, and formats the driver maps to a Vulkan format.</p>"]
-    right = ["<h3>RDNA2 reference forms still needed</h3>" if "profiles" in source else "<h3>Instruction forms still needed</h3>"]
-    for heading, groups in data["lists"]:
-        right.append(f"<h4>{escape(heading)}</h4>")
-        if groups:
-            right.append("<table>" + "".join(f"<tr><td>{escape(label)}</td><td class='names'><code>{escape(', '.join(names))}</code></td></tr>" for label, names in groups) + "</table>")
-    title = "<h2>RDNA2 reference still needed</h2>" if "profiles" in source else "<h2>Still needed</h2>"
-    return "\n".join([title, '<div class="cols">', "<div>", *left, "</div>", "<div>", *right, "</div>", "</div>"])
+    right = []
+    for title, lists in data["sections"]:
+        right.append(f"<h3>{escape(title)}</h3>")
+        for heading, groups in lists:
+            right.append(f"<h4>{escape(heading)}</h4>")
+            if groups:
+                right.append("<table>" + "".join(f"<tr><td>{escape(label)}</td><td class='names'><code>{escape(', '.join(names))}</code></td></tr>" for label, names in groups) + "</table>")
+    return "\n".join(["<h2>Still needed</h2>", '<div class="cols">', "<div>", *left, "</div>", "<div>", *right, "</div>", "</div>"])
 
 
 def shader_source_section(source):

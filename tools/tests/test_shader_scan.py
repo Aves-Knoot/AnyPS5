@@ -368,6 +368,34 @@ class ReportTests(unittest.TestCase):
         self.assertIn("3/5", badge)
         self.assertEqual(data["shader_source"]["profiles"]["gfx1013"]["instructions"], self.SOURCE["instructions"])
 
+    def test_still_needed_keeps_profile_gaps_separate(self):
+        rdna = [("S_NEW", "SOP1", "base", 9), ("V_CVT_F32_I32", "VOP1", "dpp16", 5), ("V_FIRST_F32", "VOP2", "base", 0)]
+        gfx = [("V_MAC_F32", "VOP2", "vop3", 0x105), ("V_ADD_F32", "VOP2", "dpp8", 3), ("V_MOV_B32", "VOP1", "vop3", 0x180)]
+        complete = [("S_MOV_B32", "SOP1", "base", 3)]
+        with tempfile.TemporaryDirectory() as directory:
+            write_tree(directory)
+            for forms in (gfx, complete):
+                source = shader_scan.measure(directory, rdna, {"gfx1013": ("LLVM gfx1013 reference", forms)})
+                svg = progress.render(self.GROUP, self.GROUP, source)
+                html = progress.summary(self.GROUP, self.GROUP, source)
+                for output in (svg, html):
+                    with self.subTest(complete=forms == complete, svg=output == svg):
+                        self.assertEqual(output.count("Unsupported-throw sites by area"), 1)
+                        self.assertEqual(output.count("Image formats (of"), 1)
+                        sections = re.split(r"(gfx1013|RDNA2) reference forms still needed", output)
+                        self.assertEqual(sections[1::2], ["gfx1013", "RDNA2"])
+                        headings = ("Instruction forms not decoded", "DPP forms not decoded", "Decoded, no translator case")
+                        for section, expected in ((sections[2], forms), (sections[4], rdna)):
+                            if expected == complete:
+                                self.assertIn("Every instruction form is decoded and translated", section)
+                                continue
+                            for heading, (name, *_) in zip(headings, expected):
+                                self.assertIn(heading + " (1)", section)
+                                self.assertIn(name, section)
+                                self.assertEqual(output.count(name), 1)
+                height = int(re.search(r'height="(\d+)"', svg)[1])
+                self.assertLess(max(y for x, y, anchor, value in self.panel(svg)[1]), height)
+
     def test_unavailable_profile_does_not_leave_a_stale_badge(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -419,7 +447,7 @@ class ReportTests(unittest.TestCase):
 
     def test_still_needed_groups_names_by_form_kind(self):
         data = progress.still_needed(self.SOURCE)
-        self.assertEqual(data["lists"], [
+        self.assertEqual(data["sections"][0][1], [
             ("Instruction forms not decoded (2)", [("SOP1", ["S_NEW"]), ("VOP2 vop3", ["V_X"])]),
             ("DPP forms not decoded (1)", [("VOP2 dpp16", ["V_Y"])]),
             ("Decoded, no translator case (3)", [("VOP2 vop3", ["V_A", "V_B"]), ("VOP2 dpp16", ["V_Z"])]),
@@ -432,10 +460,10 @@ class ReportTests(unittest.TestCase):
             return {**self.SOURCE, "forms": [{**f, **{k: [] for k in kinds}} for f in self.SOURCE["forms"]]}
 
         partial = without("missing")
-        self.assertEqual(progress.still_needed(partial)["lists"],
+        self.assertEqual(progress.still_needed(partial)["sections"][0][1],
                          [("Decoded, no translator case (3)", [("VOP2 vop3", ["V_A", "V_B"]), ("VOP2 dpp16", ["V_Z"])])])
         done = without("missing", "untranslated")
-        self.assertEqual(progress.still_needed(done)["lists"], [("Every instruction form is decoded and translated", [])])
+        self.assertEqual(progress.still_needed(done)["sections"][0][1], [("Every instruction form is decoded and translated", [])])
         for source in (partial, done):
             svg = progress.render(dict(self.GROUP), dict(self.GROUP), source)
             html = progress.summary(dict(self.GROUP), dict(self.GROUP), source)
