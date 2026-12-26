@@ -220,6 +220,7 @@ void InjectSticks(std::array<std::uint8_t, 4>& sticks, const Pad::InputCommandFi
 struct FusedMotion {
     std::array<float, 3> accel;
     std::array<float, 3> gyro;
+    Quat orientation;
 };
 
 FusedMotion FuseMotion(PadSlot& slot, const PadInputState& state, std::uint64_t fuseTime) {
@@ -232,16 +233,17 @@ FusedMotion FuseMotion(PadSlot& slot, const PadInputState& state, std::uint64_t 
             if (axis < kAngularVelocityDeadband && axis > -kAngularVelocityDeadband) axis = 0.0f;
         }
     }
+    if (fuseTime < slot.lastFuseTime) return {accel, gyro, live ? slot.orientation : Quat{}};
     if (live) {
-        float dt = slot.lastFuseTime != 0 && fuseTime > slot.lastFuseTime ? static_cast<float>(fuseTime - slot.lastFuseTime) * 1e-6f : 0.0f;
+        float dt = slot.lastFuseTime != 0 ? static_cast<float>(fuseTime - slot.lastFuseTime) * 1e-6f : 0.0f;
         dt = std::min(dt, 0.1f);
-        fuse(slot, dt, accel, gyro);
+        if (dt > 0.0f) fuse(slot, dt, accel, gyro);
     } else {
         slot.orientation = Quat{};
         slot.biasIntegral[0] = slot.biasIntegral[1] = slot.biasIntegral[2] = 0.0f;
     }
-    slot.lastFuseTime = std::max(slot.lastFuseTime, fuseTime);
-    return {accel, gyro};
+    slot.lastFuseTime = fuseTime;
+    return {accel, gyro, slot.orientation};
 }
 
 void FillData(PadData& data, PadSlot& slot, const PadInputState& state, std::uint64_t changeTime, std::uint64_t fuseTime, const Pad::InputCommandFile::Input& injected, int port) {
@@ -260,11 +262,11 @@ void FillData(PadData& data, PadSlot& slot, const PadInputState& state, std::uin
     data.analog_buttons_l2 = trigger(state.analogButtonsL2, 0x100);
     data.analog_buttons_r2 = trigger(state.analogButtonsR2, 0x200);
 
-    const auto [accel, gyro] = FuseMotion(slot, state, fuseTime);
-    data.orientation_x = slot.orientation.x;
-    data.orientation_y = slot.orientation.y;
-    data.orientation_z = slot.orientation.z;
-    data.orientation_w = slot.orientation.w;
+    const auto [accel, gyro, orientation] = FuseMotion(slot, state, fuseTime);
+    data.orientation_x = orientation.x;
+    data.orientation_y = orientation.y;
+    data.orientation_z = orientation.z;
+    data.orientation_w = orientation.w;
     constexpr float kGravity = 9.80665f;
     data.acceleration_x = accel[0] / kGravity;
     data.acceleration_y = accel[1] / kGravity;
