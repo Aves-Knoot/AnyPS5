@@ -76,6 +76,18 @@ class BlockerTests(unittest.TestCase):
         checks = PASSING + [("intake", "completed", "failure"), ("labels", "in_progress", None), ("eligibility", "queued", None)]
         self.assertEqual(pr_ready.blockers(make(checks=checks)), [])
 
+    def test_bot_job_names_do_not_hide_external_statuses(self):
+        failed = {"__typename": "StatusContext", "context": "pr", "state": "FAILURE"}
+        pending = {"__typename": "StatusContext", "context": "report", "state": "PENDING"}
+        self.assertEqual(self.with_contexts(failed, pending, run("pr"), run("report")),
+                         ["failing: pr", "still running: report"])
+
+    def test_bot_job_names_do_not_hide_other_apps(self):
+        failed = run("report", conclusion="failure", app="other")
+        pending = run("pr", "queued", None, app="other")
+        self.assertEqual(self.with_contexts(failed, pending, run("report"), run("pr")),
+                         ["failing: report", "still running: pr"])
+
     def test_only_a_failed_import_check_blocks(self):
         for conclusion, reasons in (("action_required", []), ("neutral", []), ("success", []),
                                     ("failure", ["failing: Import resolution evidence"])):
