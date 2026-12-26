@@ -500,6 +500,13 @@ static void CheckTextCodes(const FontMemory* memory, FontHandle font) {
     const std::uint32_t lrmHebrewCodes[]{0x200E, 0x05D0};
     const std::uint32_t embeddingCodes[]{0x202B, 'A'};
     const std::uint32_t overrideCodes[]{0x202E, 'A'};
+    const std::uint32_t emojiArabic[]{0x1F600, 0x0627};
+    const std::uint32_t arabicCommaLatin[]{0x060C, 'A'};
+    const std::uint32_t arabicMarkLatin[]{0x064E, 'A'};
+    const std::uint32_t bomLatin[]{0xFEFF, 'A'};
+    const std::uint32_t marksOnly[]{0x064E, 0x060C};
+    const std::uint32_t nestedIsolates[]{0x2068, 0x2066, 'A', 0x2069, 'A', 0x2069, 0x1F600, 0x05D0};
+    const std::uint32_t adlamLatin[]{0x1E900, 'A'};
     const std::uint32_t isolatedHebrewCodes[]{0x2067, 0x05D0, 0x2069, 'A'};
     const std::uint32_t isolatedLatinCodes[]{0x2066, 'A', 0x2069, 0x05D0};
     const std::uint32_t openIsolateCodes[]{0x2067, 0x05D0};
@@ -526,6 +533,13 @@ static void CheckTextCodes(const FontMemory* memory, FontHandle font) {
         {lrmHebrewCodes, 2, 0x10, 0x12},
         {embeddingCodes, 2, 0x10, 0x12},
         {overrideCodes, 2, 0x10, 0x12},
+        {emojiArabic, 2, 0x10, 0x11},
+        {arabicCommaLatin, 2, 0x10, 0x12},
+        {arabicMarkLatin, 2, 0x10, 0x12},
+        {bomLatin, 2, 0x10, 0x12},
+        {marksOnly, 2, 0x10, 0x12},
+        {nestedIsolates, 8, 0x10, 0x11},
+        {adlamLatin, 2, 0x10, 0x11},
         {isolatedHebrewCodes, 4, 0x10, 0x12},
         {isolatedLatinCodes, 4, 0x10, 0x11},
         {openIsolateCodes, 2, 0x10, 0x12},
