@@ -379,6 +379,7 @@ class Samples:
         self.inclusive = collections.Counter()
         self.total = collections.Counter()
         self.threads = set()
+        self.thread_counts = collections.Counter()
         self.address_rows_by_thread = collections.Counter()
         self.unheaded_addresses = False
 
@@ -410,7 +411,9 @@ def load(path, thread=None):
             current = parts[1]
             samples.threads.add(current)
             if thread is None or current == thread:
-                samples.total["threads"] += int(parts[3])
+                total = int(parts[3])
+                samples.total["threads"] += total
+                samples.thread_counts[current, "total"] += total
             continue
         record = line
         if "\t" in line or (current is not None and not line.startswith("  ")):
@@ -432,10 +435,14 @@ def load(path, thread=None):
                 if thread is not None:
                     raise ValueError(f"{path}:{number}: thread filtering requires thread headings in an address capture")
             if thread is None or current == thread:
+                key = fields[0], fields[1]
+                self_count, inclusive = int(fields[2]), int(fields[3])
                 if current is not None:
                     samples.address_rows_by_thread[current] += 1
-                samples.self_counts[(fields[0], fields[1])] += int(fields[2])
-                samples.inclusive[(fields[0], fields[1])] += int(fields[3])
+                    samples.thread_counts[current, "self", key] += self_count
+                    samples.thread_counts[current, "inclusive", key] += inclusive
+                samples.self_counts[key] += self_count
+                samples.inclusive[key] += inclusive
             continue
         frames, _, count = line.rpartition(" ")
         if not frames or not is_ascii_digits(count):
@@ -472,7 +479,7 @@ def validate_window(later, earlier):
             raise ValueError(f"{name}: multiple sampled modules share this name, so their identities cannot be matched")
         if later.headers[key] != earlier.headers[key]:
             raise ValueError(f"{name}: module identity differs between captures")
-    for name in ("stacks", "self_counts", "inclusive", "total"):
+    for name in ("stacks", "self_counts", "inclusive", "total", "thread_counts"):
         before, after = getattr(earlier, name), getattr(later, name)
         if any(count < 0 for count in after.values()) or any(count < 0 or after[key] < count for key, count in before.items()):
             raise ValueError(f"{name}: cumulative sample counters decreased between captures")
@@ -480,6 +487,8 @@ def validate_window(later, earlier):
 
 def window(later, earlier, require_matching=False):
     for label, snapshot in (("earlier", earlier), ("later", later)):
+        if (earlier.threads or later.threads) and (snapshot.unheaded_addresses or "samples" in snapshot.total):
+            raise ValueError("--since cannot mix single-thread and process-thread address captures")
         for thread, count in snapshot.address_rows_by_thread.items():
             if count >= PROCESS_THREAD_ADDRESS_LIMIT:
                 raise ValueError(f"{label} snapshot: thread {thread} reached the {PROCESS_THREAD_ADDRESS_LIMIT}-address limit; "
