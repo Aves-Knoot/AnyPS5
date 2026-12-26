@@ -402,10 +402,20 @@ int Run(const int argc, char* argv[]) {
 #ifdef _WIN32
         const auto& nativeOutput = requestedOutput.native();
         const bool extendedOutput = nativeOutput.starts_with(L"\\\\?\\") || nativeOutput.starts_with(L"\\\\.\\");
+        const auto absoluteOutput = extendedOutput ? requestedOutput : Io::AbsolutePath(requestedOutput);
 #else
-        const bool extendedOutput = false;
+        auto absoluteOutput = Io::AbsolutePath(requestedOutput);
+        const auto parent = absoluteOutput.parent_path();
+        if (std::find(parent.begin(), parent.end(), "..") != parent.end()) {
+            std::filesystem::path resolved;
+            for (const auto& component : parent) {
+                resolved /= component;
+                if (component == "..") resolved = Io::CanonicalPath(resolved);
+            }
+            absoluteOutput = resolved / absoluteOutput.filename();
+        }
 #endif
-        const std::string absPath = Io::Utf8Path(extendedOutput ? requestedOutput : Io::AbsolutePath(requestedOutput));
+        const std::string absPath = Io::Utf8Path(absoluteOutput);
 
         struct ExtraExecutable {
             std::string Argument;
@@ -414,7 +424,7 @@ int Run(const int argc, char* argv[]) {
             std::filesystem::path Output;
         };
         std::vector<ExtraExecutable> extraExecutables;
-        const auto outputDirectory = Io::NativePath(absPath).parent_path();
+        const auto outputDirectory = absoluteOutput.parent_path();
         const auto moduleRoot = args.executables.empty() ? std::filesystem::path() : Io::NormalizePath(Io::AbsolutePath(Io::NativePath(args.sceModulePath)));
         const auto moduleDirectories = ModuleDirectories(args, moduleRoot);
         for (const auto& executable : args.executables) {
