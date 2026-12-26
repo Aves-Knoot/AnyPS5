@@ -72,9 +72,35 @@ class RunReportSummaryTests(unittest.TestCase):
         summary = render(self.report("stop-missing-function.json"))
         self.assertIn("Game: Example Game (PPSA12345)", summary)
         self.assertIn("Result: abort (exit code 134)", summary)
-        self.assertIn("Progress: first-draw after 48.9 seconds", summary)
+        self.assertIn("Progress: first-draw after 21.7 seconds", summary)
+        self.assertIn("Elapsed: 48.9 seconds", summary)
         self.assertIn("libSceNpTrophy::sceNpTrophyCreateContext (1 call)", summary)
         self.assertIn("This summary uses only the fields present in the local run report; it does not upload data.", summary)
+
+    def test_progress_uses_recorded_milestone_time(self):
+        for fixture, progress, elapsed in (
+            ("stop-other.json", "loads after 1.4 seconds", 5.8),
+            ("zero-present.json", "starts after 1.3 seconds", 33.0),
+            ("stop-none.json", "presents after 9.3 seconds", 312.4),
+            ("killed-recovered.json", "presents after 9.3 seconds", 124.5),
+            ("missing-metadata-gpu.json", "unknown", 2.1),
+        ):
+            with self.subTest(fixture=fixture):
+                lines = render(self.report(fixture)).splitlines()
+                self.assertIn(f"Progress: {progress}", lines)
+                self.assertIn(f"Elapsed: {elapsed} seconds", lines)
+
+        report = self.report("stop-none.json")
+        report["run"]["milestones"] = {"firstPresent": 0}
+        self.assertIn("Progress: presents after 0 seconds", render(report).splitlines())
+        report["coverage"]["milestones"] = False
+        self.assertIn("Progress: presents", render(report).splitlines())
+        report["coverage"]["milestones"] = True
+        for milestones in (None, [], {"firstDraw": 1}, {"firstPresent": -1},
+                           {"firstPresent": True}, {"firstPresent": float("inf")}):
+            with self.subTest(milestones=milestones):
+                report["run"]["milestones"] = milestones
+                self.assertIn("Progress: presents", render(report).splitlines())
 
     def test_summary_names_each_host_os(self):
         for name, fixture, expected in (("linux", "stop-none.json", "System: Linux, Arch Linux"),
@@ -226,7 +252,7 @@ class RunReportSummaryTests(unittest.TestCase):
         self.assertNotIn("\x1b", summary)
         self.assertNotIn("Injected line", summary)
         self.assertIn("exit code unknown", summary)
-        self.assertIn("after unknown seconds", summary)
+        self.assertIn("Elapsed: unknown seconds", summary)
         self.assertIn("unknown GiB RAM", summary)
         self.assertIn("Shaders: unknown compiled", summary)
 
@@ -373,7 +399,7 @@ class RunReportSummaryTests(unittest.TestCase):
                 report["truncated"]["unsupported"] = non_finite
                 summary = render(report)
                 self.assertIn("Result: clean (exit code unknown)", summary)
-                self.assertIn("Progress: presents after unknown seconds", summary)
+                self.assertIn("Elapsed: unknown seconds", summary)
                 self.assertIn("Rendering: 12580 frames, average FPS unavailable", summary)
                 self.assertIn("unknown GiB RAM", summary)
                 self.assertIn("Missing functions: unknown calls across 1 function", summary)
@@ -428,7 +454,7 @@ class RunReportSummaryTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Result: clean (exit code unknown)", result.stdout)
-        self.assertIn("Progress: presents after unknown seconds", result.stdout)
+        self.assertIn("Elapsed: unknown seconds", result.stdout)
         self.assertIn("Rendering: 12580 frames, average FPS unavailable", result.stdout)
         self.assertIn("unknown GiB RAM", result.stdout)
         self.assertIn("Missing functions: unknown calls across 2 functions", result.stdout)
@@ -454,7 +480,7 @@ class RunReportSummaryTests(unittest.TestCase):
         ]
         summary = render(report)
         self.assertIn(f"Result: clean (exit code {huge})", summary)
-        self.assertIn(f"Progress: presents after {huge} seconds", summary)
+        self.assertIn(f"Elapsed: {huge} seconds", summary)
         self.assertIn(f"Rendering: {huge} frames, {huge}.00 average FPS", summary)
         self.assertIn(f"{huge} GiB RAM", summary)
         self.assertIn(f"Missing functions: {huge * 2} calls across 2 functions", summary)

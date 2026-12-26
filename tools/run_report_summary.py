@@ -14,6 +14,12 @@ from performance_compare import unique_json_object
 
 DIAGNOSTIC_PREVIEW_LIMIT = 5
 MAX_REPORT_COUNT = (1 << 53) - 1
+STAGE_MILESTONES = {
+    "loads": "loaded",
+    "starts": "started",
+    "first-draw": "firstDraw",
+    "presents": "firstPresent",
+}
 
 
 def text(value):
@@ -157,7 +163,15 @@ def render(report, recipe=None):
     if run.get("exitCode") is not None:
         result += f" (exit code {number_text(run['exitCode'])})"
     lines.append(f"Result: {result}")
-    lines.append(f"Progress: {text(run.get('stage'))} after {number_text(run.get('seconds'))} seconds")
+    stage = text(run.get("stage"))
+    progress = f"Progress: {stage}"
+    milestones = run.get("milestones")
+    if coverage["milestones"] and isinstance(milestones, dict) and stage in STAGE_MILESTONES:
+        reached = milestones.get(STAGE_MILESTONES[stage])
+        if is_finite_number(reached) and reached >= 0:
+            progress += f" after {reached} seconds"
+    lines.append(progress)
+    lines.append(f"Elapsed: {number_text(run.get('seconds'))} seconds")
 
     frames = run.get("framesPresented")
     if coverage.get("milestones"):
