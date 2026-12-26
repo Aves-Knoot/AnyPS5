@@ -48,6 +48,20 @@ class TrackerTests(unittest.TestCase):
                                     'https://github.com/boykopovar/AnyPS5/pull/10bad |')
         self.assertEqual(rows["a"]["links"], [7, 8, 9])
 
+    def test_tracker_links_separated_by_html_breaks(self):
+        url = "https://github.com/boykopovar/AnyPS5/pull/"
+        pulls = tracker.pull_snapshot([dict(number=7, state="OPEN", mergeable="MERGEABLE",
+                                            body="- [x] Depends on: #4")])
+        for separator in ("<br>", "<br/>", "<br />", "<BR>"):
+            with self.subTest(separator=separator):
+                links = separator.join([url + "7", url + "8", url + "9bad", url + "01",
+                                        "https://github.com/other/AnyPS5/pull/10"])
+                rows = tracker.tracker_rows(f"| a | Data | {links} |")
+                self.assertEqual(rows["a"]["links"], [7, 8])
+                report = tracker.import_retest(rows, pulls, "a" * 40, None)
+                self.assertIn("| `a` | 1 | manual-data | #7 OPEN MERGEABLE depends on #4, #8 unknown |",
+                              list(tracker.markdown(report)))
+
     def test_ownership(self):
         rows = tracker.tracker_rows("| a | Function | |\n| b | Function | |")
         status = {"a": {"lib": "stub"}, "b": {"lib": "implemented", "other": "declared"}}
