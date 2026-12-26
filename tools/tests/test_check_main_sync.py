@@ -232,6 +232,20 @@ class CheckMainSyncHistoryTests(CheckMainSyncFixture):
         self.check_squash_merge(True)
 
 
+    def test_merged_pull_subjects_keep_actual_squash_number(self):
+        self.repo.git("tag", "start")
+        self.repo.write("shared.txt", "one\n")
+        self.repo.commit("fix(cli): undo Merge pull request #123 from someone/topic (#456)")
+        first = check_main_sync.git(self.repo.path, "rev-parse", "--short", "HEAD").stdout.strip()
+        self.repo.write("shared.txt", "two\n")
+        self.repo.commit("fix(cli): revisit (#13)\u2028followup (#99)")
+        second = check_main_sync.git(self.repo.path, "rev-parse", "--short", "HEAD").stdout.strip()
+        self.repo.write("shared.txt", "three\n")
+        self.repo.commit('Revert "Merge pull request #435 from someone/topic"')
+        found = check_main_sync.merged_pull_requests(self.repo.path, "start", "HEAD", ["shared.txt"])
+        self.assertEqual(found, {456: first, 99: second})
+
+
     def test_squash_numbers_must_end_the_subject_and_touch_shared_paths(self):
         self.branch("feature")
         self.repo.write("shared.txt", "zero\none\ntwo\nthree\n")

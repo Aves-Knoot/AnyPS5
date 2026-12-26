@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_ref
 
-PULL_REQUEST = re.compile(r"Merge pull request #(\d+)|\(#(\d+)\)$")
+PULL_REQUEST = re.compile(r"^Merge pull request #(\d+)|\(#(\d+)\)$")
 BASES = base_ref.CANDIDATES
 PATHSPEC_CHUNK = 200
 PATHSPEC_CHARS = 24000
@@ -118,14 +118,15 @@ def merged_pull_requests(repo, mergebase, base, paths):
     found = {}
     if not paths:
         return found
-    log = ("--literal-pathspecs", "-c", "core.quotepath=off", "log", "--first-parent", "--no-renames", "--format=%h %s", f"{mergebase}..{base}", "--")
+    log = ("--literal-pathspecs", "-c", "core.quotepath=off", "log", "-z", "--first-parent", "--no-renames", "--format=%h %s", f"{mergebase}..{base}", "--")
     touched = set()
     for chunk in pathspec_chunks(paths, ["git", "-C", str(repo), *log]):
-        touched.update(lines(repo, *log, *chunk))
-    for line in lines(repo, *log):
-        match = PULL_REQUEST.search(line)
+        touched.update(names(repo, *log, *chunk))
+    for line in names(repo, *log):
+        revision, _, subject = line.partition(" ")
+        match = PULL_REQUEST.search(subject)
         if match and line in touched:
-            found[int(match.group(1) or match.group(2))] = line.split(" ", 1)[0]
+            found[int(match.group(1) or match.group(2))] = revision
     return found
 
 
