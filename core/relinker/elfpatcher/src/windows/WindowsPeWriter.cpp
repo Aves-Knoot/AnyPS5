@@ -3,18 +3,68 @@
 #include <io/BufferUtils.hpp>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace Elfpatcher::Windows {
 
-std::vector<std::uint8_t> WindowsPeWriter::Write(const std::vector<PeSection>& sections, const std::uint32_t entryRva, const std::array<PeDirectory, 16>& directories, const bool windowsGui, const std::uint64_t imageBase, const bool fixedBase, const bool dynamicBase) const {
+namespace {
+
+constexpr std::size_t SectionLimit = 96;
+constexpr std::uint32_t ImageLimit = 0x77000000;
+
+void fitSectionLimit(std::vector<PeSection>& sections) {
+    if (sections.size() <= SectionLimit) return;
+    std::vector<std::pair<std::size_t, std::size_t>> gaps;
+    for (std::size_t i = 1; i < sections.size(); ++i) {
+        const auto& left = sections[i - 1];
+        const auto& right = sections[i];
+        if (!left.Name.starts_with(".elf") || !right.Name.starts_with(".elf") ||
+            left.Characteristics != right.Characteristics || left.Rva + left.MemorySize() != right.Rva)
+            continue;
+        if (right.Rva + right.MemorySize() > ImageLimit)
+            throw Domain::RelinkerException("PE image exceeds the Windows image size limit", right.Rva);
+        gaps.emplace_back(right.Rva - left.Rva - left.Data.size(), i);
+    }
+    const auto needed = sections.size() - SectionLimit;
+    if (gaps.size() < needed)
+        throw Domain::RelinkerException("Invalid PE section count");
+    std::sort(gaps.begin(), gaps.end());
+    std::vector<bool> join(sections.size());
+    for (std::size_t i = 0; i < needed; ++i)
+        join[gaps[i].second] = true;
+    std::vector<PeSection> result;
+    result.reserve(SectionLimit);
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        auto& section = sections[i];
+        if (!join[i]) {
+            if (section.Name.starts_with(".elf"))
+                section.Name = ".elf" + std::to_string(result.size());
+            result.push_back(std::move(section));
+            continue;
+        }
+        auto& previous = result.back();
+        const auto offset = section.Rva - previous.Rva;
+        previous.VirtualSize = CheckedRva(offset + section.MemorySize());
+        if (!section.Data.empty()) {
+            previous.Data.resize(offset);
+            previous.Data.insert(previous.Data.end(), section.Data.begin(), section.Data.end());
+        }
+    }
+    sections = std::move(result);
+}
+
+}
+
+std::vector<std::uint8_t> WindowsPeWriter::Write(std::vector<PeSection> sections, const std::uint32_t entryRva, const std::array<PeDirectory, 16>& directories, const bool windowsGui, const std::uint64_t imageBase, const bool fixedBase, const bool dynamicBase) const {
     constexpr std::size_t peOffset = 0x80;
     constexpr std::size_t optionalOffset = peOffset + 24;
     constexpr std::size_t sectionTable = optionalOffset + 240;
-    if (sections.empty() || sections.size() > 96 || sectionTable + sections.size() * 40 > LoadRva)
+    fitSectionLimit(sections);
+    if (sections.empty() || sectionTable + sections.size() * 40 > LoadRva)
         throw Domain::RelinkerException("Invalid PE section count");
     if (imageBase < 0x10000 || (imageBase & 0xffff) != 0 || (fixedBase && directories[5].Size != 0))
         throw Domain::RelinkerException("Invalid Windows image base or base relocations");
-    std::array<std::size_t, 96> initializedSizes{};
+    std::array<std::size_t, SectionLimit> initializedSizes{};
     constexpr auto maxRawEnd = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
     std::uint64_t totalRawEnd = LoadRva;
     for (std::size_t index = 0; index < sections.size(); ++index) {
@@ -89,7 +139,7 @@ std::vector<std::uint8_t> WindowsPeWriter::Write(const std::vector<PeSection>& s
     }
     if (!foundEntry)
         throw Domain::RelinkerException("PE entry point is not inside executable section data", entryRva);
-    if (endRva > 0x77000000)
+    if (endRva > ImageLimit)
         throw Domain::RelinkerException("PE image exceeds the Windows image size limit", endRva);
     if (fixedBase && imageBase > 0x7fffffff0000 - static_cast<std::uint64_t>(endRva))
         throw Domain::RelinkerException("Fixed Windows image exceeds the user address space");
