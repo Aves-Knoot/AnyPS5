@@ -177,7 +177,27 @@ def check_files(files):
             raise ValueError(f"files: {destination}: content must be a relative path inside --content")
 
 
-def stage_files(files, work, content):
+def stage_files(files, work, content, prepared_work=None):
+    if prepared_work is not None:
+        if linked_path(work) or not os.path.samestat(prepared_work, work.stat()):
+            raise ValueError(f"work directory changed: {work}")
+        checks = PathChecks()
+        root, mount = checks.directory(work)
+        for destination in files:
+            for parent in reversed(Path(destination).parents):
+                path = work / parent
+                if linked_path(path):
+                    raise ValueError(f"unsafe linked staging directory: {path}")
+                directory = checks.directory(path)
+                if directory and (directory[0][0] != root[0] or directory[1] != mount or os.path.ismount(path)):
+                    raise ValueError(f"staging directory crosses a mount boundary at {path}")
+        save = work / "_sd"
+        if linked_path(save):
+            raise ValueError(f"unsafe linked save directory: {save}")
+        if save.exists():
+            check_work_directories(save, work.parent, set(), checks)
+            reset_work(save, recreate=False)
+
     missing = []
     for destination, source in files.items():
         target = work / destination
@@ -1113,13 +1133,14 @@ def remove_read_only(function, path, error):
     function(path)
 
 
-def reset_work(work):
+def reset_work(work, *, recreate=True):
     if linked_path(work):
         raise OSError(f"unsafe linked work directory: {work}")
     if work.exists():
         retry_while_locked(lambda: shutil.rmtree(work, **{"onexc" if sys.version_info >= (3, 12) else "onerror": remove_read_only}),
                            f"cannot clear {work}")
-    work.mkdir(parents=True)
+    if recreate:
+        work.mkdir(parents=True)
 
 
 def prepare(title_id, found, entry, platform, build, work):
@@ -1859,6 +1880,7 @@ def run_cli(argv, capture_resources):
         current.update(title=title_id, seconds=seconds, run=None, runs=[], missing=missing)
         try:
             reset_work(work)
+            prepared_work = work.stat()
         except OSError as error:
             parser.error(f"cannot reset work directory {work}: {error}")
         try:
@@ -1876,6 +1898,13 @@ def run_cli(argv, capture_resources):
         current.update(runs=runs, missing=missing)
         for number in range(1, args.runs + 1):
             current["run"] = number
+            if number > 1 and executable:
+                try:
+                    for name in stage_files(entry.get("files", {}), work, args.content, prepared_work):
+                        if name not in missing:
+                            missing.append(name)
+                except (OSError, RuntimeError, ValueError) as error:
+                    parser.error(f"cannot restore inputs for {title_id} run {number}: {error}")
             if args.profile == "performance" and executable is None:
                 failed = {"state": "incomplete", "reason": "title conversion failed", "warnings": [],
                           "relink_log": "../relink.log"}
