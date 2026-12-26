@@ -621,6 +621,23 @@ class ResolveBaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"no base ref found \(mine\)"):
                 check_main_sync.resolve_base(Path("."), "mine")
 
+    def test_fatal_base_lookup_does_not_select_fork(self):
+        upstream, fork = check_main_sync.BASES[:2]
+        for name, stderr, detail in ((None, "fatal: corrupt object\n", "fatal: corrupt object"),
+                                     ("mine", "", "exit status 128")):
+            with self.subTest(name=name):
+                failure = types.SimpleNamespace(returncode=128, stderr=stderr)
+                success = types.SimpleNamespace(returncode=0)
+                with unittest.mock.patch.object(check_main_sync, "default_candidates", return_value=(upstream, fork)), \
+                        unittest.mock.patch.object(check_main_sync, "git", side_effect=[failure, success]) as git:
+                    with self.assertRaises(RuntimeError) as error:
+                        check_main_sync.resolve_base(Path("repo"), name)
+                candidate = name or upstream
+                git.assert_called_once_with(Path("repo"), "rev-parse", "--verify", "--quiet", f"{candidate}^0", check=False)
+                self.assertIn("repo", str(error.exception))
+                self.assertIn(candidate, str(error.exception))
+                self.assertIn(detail, str(error.exception))
+
     def test_first_resolving_default_wins(self):
         bases = list(check_main_sync.BASES)
         git, _ = self.fake_git(set(bases[1:]))
