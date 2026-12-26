@@ -13,9 +13,28 @@ void Check(bool condition, const char* message) {
     }
 }
 
+void StaleHostCompletion() {
+    using MsgDialog::CompleteHostMessageBox;
+    using MsgDialog::HostBoxCompletion;
+    const auto present = [](bool available) -> std::optional<MsgDialog::HostBoxAnswer> {
+        if (!available) return std::nullopt;
+        return MsgDialog::HostBoxAnswer{1};
+    };
+    for (bool available : {false, true}) {
+        const auto answer = present(available);
+        Check(CompleteHostMessageBox(1, 1, false, answer) == HostBoxCompletion::Stale,
+              "a terminated dialog accepts an answer or falls back to the overlay");
+        Check(CompleteHostMessageBox(1, 2, true, answer) == HostBoxCompletion::Stale,
+              "a replacement dialog accepts an old answer or falls back to the old overlay");
+        const auto expected = available ? HostBoxCompletion::Answered : HostBoxCompletion::Fallback;
+        Check(CompleteHostMessageBox(1, 1, true, answer) == expected, "the current dialog lost its answer or fallback");
+    }
+}
+
 }  // namespace
 
 int main() {
+    StaleHostCompletion();
     Check(!MsgDialog::HostMessageBoxEnabled(nullptr, false), "an unset variable enables the host box");
     Check(MsgDialog::HostMessageBoxEnabled("1", false), "1 does not enable the host box");
     Check(!MsgDialog::HostMessageBoxEnabled("0", false), "0 enables the host box");

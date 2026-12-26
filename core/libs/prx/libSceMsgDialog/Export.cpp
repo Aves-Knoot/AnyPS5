@@ -42,6 +42,7 @@ constexpr bool kAppleBuild = false;
 
 std::mutex g_lock;
 int g_status = kStatusNone;
+std::uint64_t g_generation = 0;
 int g_mode = kModeUserMsg;
 int g_buttonId = kButtonIdOk;
 int g_pollsLeft = 0;
@@ -113,6 +114,7 @@ int APS5_VABI sceMsgDialogOpen(const void* param) {
  std::unique_lock g(g_lock);
  if (g_status == kStatusRunning) return kErrInvalidState;
  const MsgDialog::ParsedParam parsed = MsgDialog::ParseParam(param);
+ const auto generation = ++g_generation;
  Inspect(parsed);
  ModalDialogRequest hostRequest;
  if (MsgDialog::HostMessageBoxEnabled(std::getenv("ANYPS5_MSG_DIALOG_HOST"), kAppleBuild) && MsgDialog::BuildRequest(parsed, hostRequest)) {
@@ -122,7 +124,9 @@ int APS5_VABI sceMsgDialogOpen(const void* param) {
   g.unlock();
   const auto answer = MsgDialog::ShowHostMessageBox(parsed.text, hostRequest);
   g.lock();
-  if (answer) {
+  const auto completion = MsgDialog::CompleteHostMessageBox(generation, g_generation, g_status == kStatusRunning, answer);
+  if (completion == MsgDialog::HostBoxCompletion::Stale) return kErrOk;
+  if (completion == MsgDialog::HostBoxCompletion::Answered) {
    const std::size_t fallback = hostRequest.cancel != ModalDialogNoButton ? hostRequest.cancel : 0;
    g_buttonId = MsgDialog::ButtonIdOf(answer->chosen ? *answer->chosen : fallback);
    g_status = kStatusFinished;

@@ -2,6 +2,7 @@
 #define CORE_LIBS_PRX_LIBSCEMSGDIALOG_INCLUDE_HOSTMESSAGEBOX_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,6 +66,14 @@ inline std::optional<HostBoxSpec> BuildHostMessageBoxSpec(std::string_view messa
 struct HostBoxAnswer {
     std::optional<std::size_t> chosen;
 };
+
+enum class HostBoxCompletion { Stale, Answered, Fallback };
+
+inline HostBoxCompletion CompleteHostMessageBox(std::uint64_t generation, std::uint64_t currentGeneration,
+                                               bool running, const std::optional<HostBoxAnswer>& answer) {
+    if (!running || generation != currentGeneration) return HostBoxCompletion::Stale;
+    return answer ? HostBoxCompletion::Answered : HostBoxCompletion::Fallback;
+}
 
 std::optional<HostBoxAnswer> ShowHostMessageBox(std::string_view message, const ModalDialogRequest& request);
 
