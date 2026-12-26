@@ -252,7 +252,11 @@ static const char* parseES5TimePortion(const char* currentPosition, long& hours,
             if (!parseLong(currentPosition, &postParse, &frac)) {
                 return nullptr;
             }
-            const std::int64_t numFracDigits = postParse - currentPosition;
+            std::int64_t numFracDigits = postParse - currentPosition;
+            while (numFracDigits > 3 && frac != 0 && frac % 10 == 0) {
+                frac /= 10;
+                --numFracDigits;
+            }
             milliseconds = frac * std::pow(10.0, static_cast<double>(-numFracDigits + 3));
         }
         currentPosition = postParse;
