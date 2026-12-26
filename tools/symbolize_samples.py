@@ -486,9 +486,9 @@ def validate_window(later, earlier):
 
 
 def window(later, earlier, require_matching=False):
-    if (earlier.unheaded_addresses and later.threads) or (later.unheaded_addresses and earlier.threads):
-        raise ValueError("--since cannot mix single-thread and process-thread address captures")
     for label, snapshot in (("earlier", earlier), ("later", later)):
+        if (earlier.threads or later.threads) and (snapshot.unheaded_addresses or "samples" in snapshot.total):
+            raise ValueError("--since cannot mix single-thread and process-thread address captures")
         for thread, count in snapshot.address_rows_by_thread.items():
             if count >= PROCESS_THREAD_ADDRESS_LIMIT:
                 raise ValueError(f"{label} snapshot: thread {thread} reached the {PROCESS_THREAD_ADDRESS_LIMIT}-address limit; "

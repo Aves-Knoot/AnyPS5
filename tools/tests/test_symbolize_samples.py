@@ -934,19 +934,19 @@ class SymbolizeSamplesTests(unittest.TestCase):
 
     def test_since_rejects_different_address_capture_kinds(self):
         worker, process = self.root / "worker.txt", self.root / "threads.txt"
-        record = "# module x.dll 0x2000 0x1\n"
-        worker.write_text(record + "# 10 samples\nx.dll 0x1000 10 10\n", encoding="utf-8")
-        process.write_text(record + "thread 7 samples 16\n  x.dll 0x1000 16 16\n", encoding="utf-8")
-        for later, earlier in ((worker, process), (process, worker)):
-            for flags in ([], ["--require-matching-window"]):
-                with self.subTest(later=later.name, flags=flags):
-                    output, errors = io.StringIO(), io.StringIO()
-                    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
-                        symbolize_samples.main([str(later), "--since", str(earlier), "--libs", str(self.libs), "--json", *flags])
-                    self.assertEqual(raised.exception.code, 2)
-                    self.assertIn("single-thread and process-thread", errors.getvalue())
-                    self.assertEqual(output.getvalue(), "")
-        worker.write_text(record + "# 0 rounds\n", encoding="utf-8")
+        process.write_text("# 16 rounds\nthread 7 samples 16\n  ? 0x1000 16 16\n", encoding="utf-8")
+        for data in ("# 10 samples\n? 0x1000 10 10\n", "? 0x1000 10 10\n", "# 10 samples\n", "# 0 samples\n"):
+            worker.write_text(data, encoding="utf-8")
+            for later, earlier in ((worker, process), (process, worker)):
+                for flags in ([], ["--require-matching-window"]):
+                    with self.subTest(data=data, later=later.name, flags=flags):
+                        output, errors = io.StringIO(), io.StringIO()
+                        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                            symbolize_samples.main([str(later), "--since", str(earlier), "--libs", str(self.libs), "--json", *flags])
+                        self.assertEqual(raised.exception.code, 2)
+                        self.assertIn("single-thread and process-thread", errors.getvalue())
+                        self.assertEqual(output.getvalue(), "")
+        worker.write_text("# 0 rounds\n", encoding="utf-8")
         lines, _ = self.run_main(process, "--since", worker, "--libs", self.libs, "--json", "--require-matching-window")
         self.assertEqual(json.loads(lines[0])["samples"], 16)
 
