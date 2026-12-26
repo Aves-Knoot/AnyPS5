@@ -1709,6 +1709,71 @@ class PreparationTests(unittest.TestCase):
         self.assertIn("| テスト | PPSA00001 |", stdout)
         self.assertIn(f"written to {out.resolve()}", stdout)
 
+    def test_repeated_runs_restore_catalog_files_and_save(self):
+        games = self.root / "games"
+        package(games / "PPSA00001", "PPSA00001")
+        seed = self.root / "seed.bin"
+        seed.write_bytes(b"seed")
+        titles = self.root / "titles.json"
+        files = {"_sd/slot": {"content": seed.name}, "data/start.cfg": {"text": "start"}}
+        titles.write_text(json.dumps({"PPSA00001": {"files": files}}), encoding="utf-8")
+
+        def prepare(title_id, found, entry, platform, build, work):
+            (work / "relink.log").touch()
+            (work / title_id).touch()
+            return work / title_id
+
+        def launch(executable, work, *args):
+            save, config = work / "_sd/slot", work / "data/start.cfg"
+            extra, cache = work / "_sd/extra", work / "driver-cache/marker"
+            self.assertTrue(executable.is_file())
+            starts.append((save.read_bytes(), config.read_bytes(), extra.exists(), cache.exists()))
+            save.write_bytes(b"advanced")
+            config.write_bytes(b"changed")
+            extra.touch()
+            cache.parent.mkdir(exist_ok=True)
+            cache.touch()
+            return {"state": "complete", "outcome": "exited", "fps": 0, "first_error": "",
+                    "os": "", "gpu": "", "driver": "", "cpu": ""}
+
+        cold = (b"seed", b"start", False, False)
+        warm = (b"seed", b"start", False, True)
+        capture = (b"advanced", b"changed", True, True)
+        for profile in ("smoke", "performance"):
+            with self.subTest(profile=profile):
+                starts = []
+                argv = ["--games", str(games), "--out", str(self.root / profile), "--titles", str(titles),
+                        "--content", str(self.root), "--profile", profile, "--runs", "2", "PPSA00001"]
+                if profile == "performance":
+                    argv.extend(["--trace-frames", "1:2", "--scene", "fixture"])
+                with patch.dict(os.environ, clear=True), patch.object(title_run, "prepare", side_effect=prepare) as prepared, patch("sys.stdout"), \
+                        patch.object(title_run, "git", return_value="abc1234"), patch("performance_console.InteractiveConsole") as console, \
+                        patch.object(title_run, "run_title", side_effect=launch), patch.object(title_run, "performance_phase", side_effect=launch):
+                    console.return_value.__enter__.return_value.provenance = {}
+                    self.assertEqual(title_run.main(argv), 0)
+                prepared.assert_called_once()
+                self.assertEqual(seed.read_bytes(), b"seed")
+                self.assertEqual(starts, [cold, warm] if profile == "smoke" else [cold, capture, warm, capture])
+
+    def test_repeated_runs_refuse_linked_inputs(self):
+        external = self.root / "external"
+        external.mkdir()
+        original = external / "slot"
+        original.write_bytes(b"original")
+        files = {"_sd/slot": {"text": "seed"}, "data/settings/slot": {"text": "start"}}
+        for index, directory in enumerate(("_sd", "data/settings", ".")):
+            with self.subTest(directory=directory):
+                work = self.root / str(index)
+                work.mkdir()
+                prepared = work.stat()
+                title_run.stage_files(files, work, None)
+                path = work / directory
+                path.rename(self.root / f"previous-{index}")
+                self.make_directory_link(path, external)
+                with self.assertRaises(ValueError):
+                    title_run.stage_files(files, work, None, prepared)
+                self.assertEqual(original.read_bytes(), b"original")
+
     def test_repeated_title_ids_run_once_in_request_order(self):
         first, second = "PPSA00002", "PPSA00001"
         games = self.root / "games"
