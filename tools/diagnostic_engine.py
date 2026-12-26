@@ -432,8 +432,10 @@ def mapping_data(item, path, options):
     audio = {}
     def scan(stream):
         for number, line in enumerate(stream, 1):
-            if line.startswith("[audioout] port "):
-                message = line.rstrip()[:1024]
+            for record in line.split("\r"):
+                if not record.startswith("[audioout] port "):
+                    continue
+                message = record.rstrip()[:1024]
                 label = next((phrase for phrase in ("did not drain", "did not reopen", "SDL audio is unavailable",
                                                     "samples at") if phrase in message), None)
                 if label:
