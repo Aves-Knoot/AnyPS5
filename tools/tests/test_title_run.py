@@ -2901,6 +2901,26 @@ class ReportFileTests(unittest.TestCase):
                 self.assertFalse((run_dir / "anyps5-pad.txt").exists())
                 self.assertTrue((work / linked).is_symlink())
 
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            run_dir = work / "run"
+            run_dir.mkdir()
+            self.write(work, title_run.REPORT_FILE, json.dumps(report))
+            self.write(work, "anyps5-recipe.json", json.dumps(recipe))
+            first = b"APS5_PAD_RECORDING 1\n0 0 128 128 128 128 0 0\n"
+            recording = first + b"1 1 128 128 128 128 0 0\n"
+            (work / "anyps5-pad.txt").write_bytes(recording)
+
+            def fail_copy(source, output):
+                output.write(source.read(len(first)))
+                raise OSError(errno.ENOSPC, "disk full")
+
+            with patch.object(shutil, "copyfileobj", side_effect=fail_copy):
+                self.assertIsNotNone(title_run.take_report(work, run_dir))
+            self.assertEqual((work / "anyps5-pad.txt").read_bytes(), recording)
+            self.assertEqual(json.loads((run_dir / "anyps5-recipe.json").read_bytes()), recipe)
+            self.assertFalse((run_dir / "anyps5-pad.txt").exists())
+
 class ModuleFileTests(unittest.TestCase):
     def test_is_module_recognises_the_elf_magic_only(self):
         with tempfile.TemporaryDirectory() as directory:

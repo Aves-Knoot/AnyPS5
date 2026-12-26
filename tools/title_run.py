@@ -384,6 +384,7 @@ def copy_companions(work, run_dir, report):
         return
     recipe_path = work / "anyps5-recipe.json"
     pad = work / "anyps5-pad.txt"
+    partial = None
     try:
         if linked_path(recipe_path) or not recipe_path.is_file():
             return
@@ -392,13 +393,20 @@ def copy_companions(work, run_dir, report):
         run_report_summary.validate_recipe(recipe)
         if section(recipe, "run").get("id") != run_id:
             return
-        with (run_dir / recipe_path.name).open("xb") as output:
+        destination = run_dir / recipe_path.name
+        with destination.open("xb") as output:
+            partial = destination
             output.write(data)
+        partial = None
         if section(recipe, "input").get("recording") == pad.name and not linked_path(pad) and pad.is_file():
-            with pad.open("rb") as source, (run_dir / pad.name).open("xb") as output:
+            destination = run_dir / pad.name
+            with pad.open("rb") as source, destination.open("xb") as output:
+                partial = destination
                 shutil.copyfileobj(source, output)
     except (OSError, ValueError):
-        return
+        if partial is not None:
+            with contextlib.suppress(OSError):
+                partial.unlink()
 
 
 def take_report(work, run_dir):
