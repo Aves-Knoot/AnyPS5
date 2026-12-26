@@ -668,6 +668,22 @@ class ScriptRegistrationTests(unittest.TestCase):
             "core/relinker/CMakeLists.txt": "if(WIN32)\n    add_test(NAME a COMMAND ${Python3_EXECUTABLE}\n        ${CMAKE_CURRENT_SOURCE_DIR}/relinker/tests/test_a.py)\nendif()\n",
             "core/relinker/relinker/tests/test_a.py": ""}), [])
 
+    def test_unreachable_alternatives_do_not_count(self):
+        for branches in ('if(TRUE)\nelse()', 'if(0)\nelseif("oN")\nelseif(feature)',
+                         'if(feature)\nelseif([=[OFF]=])'):
+            with self.subTest(branches=branches):
+                self.assertEqual(self.unrun({
+                    "CMakeLists.txt": branches + "\nadd_test(a python test_a.py)\nendif()\n",
+                    "test_a.py": ""}), ["test_a.py"])
+
+    def test_conditional_registration_remains_possible(self):
+        for condition in ("WIN32", "${feature}", "FALSE OR feature", 'mode STREQUAL "OFF"'):
+            with self.subTest(condition=condition):
+                self.assertEqual(self.unrun({
+                    "CMakeLists.txt": f"if(OFF)\nelseif({condition})\nadd_test(a python test_a.py)\n"
+                                      "else()\nadd_test(b python test_b.py)\nendif()\n",
+                    "test_a.py": "", "test_b.py": ""}), [])
+
     def test_cmake_test_names_do_not_register_scripts(self):
         for command in ('add_test(NAME test_a.py COMMAND python helper.py)',
                         'add_test(test_a.py python helper.py)'):
@@ -851,6 +867,23 @@ class DisabledScriptRegistrationTests(unittest.TestCase):
         self.assertNotIn("registration-probe-ran", output)
         self.assertEqual(audit.returncode, 1, audit.stdout + audit.stderr)
         self.assertIn(f"error: {self.script} is a test script that no add_test or workflow runs", audit.stdout)
+
+    def test_literal_false_branch_does_not_register_a_script(self):
+        output, audit = self.run_project('if(FALSE)\nif(TRUE)\n' + self.registration + 'endif()\nendif()\n')
+        self.assertNotIn("registration-probe-ran", output)
+        self.assertEqual(audit.returncode, 1, audit.stdout + audit.stderr)
+        self.assertIn(self.script, audit.stdout)
+
+    def test_unreachable_properties_do_not_enable_or_disable_tests(self):
+        disable = 'set_property(TEST probe PROPERTY DISABLED ON)\n'
+        enable = 'set_tests_properties(probe PROPERTIES DISABLED OFF)\n'
+        for properties, disabled in ((disable + 'if(OFF)\n' + enable + 'endif()\n', True),
+                                     ('if(TRUE)\n' + disable + 'else()\n' + enable + 'endif()\n', True),
+                                     ('if(OFF)\nelseif(feature)\n' + disable + 'endif()\n', False)):
+            with self.subTest(properties=properties):
+                output, audit = self.run_project(self.registration + properties)
+                self.assertEqual("registration-probe-ran" not in output, disabled, output)
+                self.assertEqual(audit.returncode, int(disabled), audit.stdout + audit.stderr)
 
     def test_set_property_disabled_matches_ctest(self):
         cases = (("set_property(TEST probe PROPERTY DISABLED TRUE)", True),
@@ -1099,6 +1132,16 @@ class ScriptClassSelectionTests(unittest.TestCase):
         self.assertEqual(self.unselected({
             "CMakeLists.txt": f"add_test(NAME a COMMAND python {self.SCRIPT} ATests)\n",
             "tools/tests/test_a.py": self.CASES}), {"tools/tests/test_a.py": ["BTests"]})
+
+    def test_unreachable_selector_does_not_cover_a_class(self):
+        for cmake in (f"if(NO)\nadd_test(NAME b COMMAND python {self.SCRIPT} BTests)\n"
+                      f"else()\nadd_test(NAME a COMMAND python {self.SCRIPT} ATests)\nendif()\n",
+                      "set(sel ATests)\nif(FALSE)\nset(sel BTests)\nendif()\n"
+                      f"add_test(NAME a COMMAND python {self.SCRIPT} ATests)\n"
+                      f"add_test(NAME b COMMAND python {self.SCRIPT} ${{sel}})\n"):
+            with self.subTest(cmake=cmake):
+                self.assertEqual(self.unselected({"CMakeLists.txt": cmake, "tools/tests/test_a.py": self.CASES}),
+                                 {"tools/tests/test_a.py": ["BTests"]})
 
     def test_naming_every_class_or_running_the_whole_script_is_clean(self):
         for cmake in (f"add_test(NAME a COMMAND python {self.SCRIPT} ATests)\nadd_test(NAME b COMMAND python {self.SCRIPT} BTests)\n",

@@ -15,8 +15,8 @@ from pathlib import Path
 TEST_OUTPUT = r"tests[\\/]"
 _TEST_EXEC_PATH = re.compile(rf"^{TEST_OUTPUT}(?:.*[\\/])?([^\\/]+)$")
 SCOPE_START = {"if", "foreach", "while", "function", "macro", "block"}
-COMMAND = re.compile(r"^\s*(add_test|set_tests_properties|set_property|subdirs|if|elseif|else|endif|foreach|endforeach|while|endwhile|function|endfunction|macro|endmacro|block|endblock)\s*\(", re.M | re.I)
-_COMMAND_HINT = re.compile(r"(?:add_test|set_tests_properties|set_property|subdirs|if|elseif|else|endif|foreach|endforeach|while|endwhile|function|endfunction|macro|endmacro|block|endblock)\s*\(", re.I)
+_COMMAND_HINT = re.compile(r"(add_test|set_tests_properties|set_property|set|subdirs|if|elseif|else|endif|foreach|endforeach|while|endwhile|function|endfunction|macro|endmacro|block|endblock)\s*\(", re.I)
+COMMAND = re.compile(r"^\s*" + _COMMAND_HINT.pattern, re.M | re.I)
 ARGUMENT = re.compile(r'"(?:\\.|[^"\\])*"|\[(?P<equals>=*)\[.*?\](?P=equals)\]|[^\s()]+', re.S)
 LEXICAL = re.compile(r'\\.|"(?:\\.|[^"\\])*"|\[(?P<literal_equals>=*)\[.*?\](?P=literal_equals)\]'
                      r'|(?P<comment>\#\[(?P<comment_equals>=*)\[.*?\](?P=comment_equals)\]|\#[^\n]*)', re.S)
@@ -33,7 +33,7 @@ _TEST_SCRIPT_NAME = re.compile(r"^test_\w+\.py$")
 
 KNOWN_UNRUN = set()
 SANITIZER_SKIPPED_LIBRARIES = {"libSceAddressSanitizer"}
-SET_VARIABLE = re.compile(r'^[ \t]*set\(\s*(\w+)\s+"?([^"\s()]+)"?\s*\)', re.M | re.I)
+SET_VARIABLE = re.compile(r'\s*(\w+)\s+"?([^"\s()]+)"?\s*\)')
 VARIABLE = re.compile(r"\$\{(\w+)\}")
 SCRIPT = re.compile(r"(?<![\w./-])(?:[\w.-]+/)*test_\w+\.py(?![\w./-])")
 EXPORTED = re.compile(r"\bAPS5_VABI\s+[A-Za-z_]\w*\s*\([^;{}]*\)\s*(?:noexcept\s*)?(?:->\s*[^;{]+)?(?:try\s*)?\{")
@@ -325,6 +325,11 @@ def commands(content):
         if command.start() < parsed_until:
             continue
         name = command.group(1).lower()
+        if name == "set":
+            if variable := SET_VARIABLE.match(content, command.end()):
+                parsed_until = variable.end()
+                yield name, list(variable.groups())
+            continue
         if name in SCOPE_START or name.removeprefix("end") in SCOPE_START or name in {"else", "elseif"}:
             depth = 1
             for paren in _PAREN.finditer(code, command.end()):
@@ -334,7 +339,10 @@ def commands(content):
                     break
             else:
                 raise ValueError(f"unterminated {name} command at position {command.start()}")
-            yield name, []
+            if name in {"if", "elseif"}:
+                yield name, [content[command.end():parsed_until - 1].strip()]
+            else:
+                yield name, []
             continue
         position, arguments = command.end(), []
         length = len(content)
@@ -598,6 +606,45 @@ def is_disabled(value):
     return value is not None and value.upper() in ("1", "ON", "YES", "TRUE", "Y")
 
 
+def cmake_condition_value(condition):
+    token = ARGUMENT.fullmatch(condition)
+    if not token:
+        return None if condition else False
+    if condition.startswith('"'):
+        condition = condition[1:-1]
+    elif token.group("equals") is not None:
+        width = len(token.group("equals")) + 2
+        condition = condition[width:-width].removeprefix("\n")
+    value = condition.upper()
+    if value in ("1", "ON", "YES", "TRUE", "Y"):
+        return True
+    if value in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"):
+        return False
+    return None
+
+
+def reachable_commands(content):
+    branches = []
+    active = True
+    for command, arguments in commands(content):
+        if command == "if":
+            branches.append((active, active, False))
+        if command in {"if", "elseif", "else"} and branches:
+            parent, remaining, conditional = branches[-1]
+            value = True if command == "else" else cmake_condition_value(arguments[0])
+            active = remaining and value is not False
+            if active and (conditional or value is None):
+                yield (command if conditional else "if"), arguments
+                conditional = True
+            branches[-1] = parent, remaining and value is not True, conditional
+        elif command == "endif" and branches:
+            active, _, conditional = branches.pop()
+            if conditional:
+                yield command, arguments
+        elif active:
+            yield command, arguments
+
+
 def run_scripts(root, files, invocations=None):
     run = set()
     root_path = Path(root)
@@ -606,7 +653,8 @@ def run_scripts(root, files, invocations=None):
             content = source_path(root_path, name).read_text(encoding="utf-8", errors="replace")
             tests = []
             scopes = []
-            for index, (command, arguments) in enumerate(commands(content)):
+            variables = {}
+            for index, (command, arguments) in enumerate(reachable_commands(content)):
                 if command in SCOPE_START:
                     scopes.append((index, index, command))
                 elif command.removeprefix("end") in SCOPE_START:
@@ -615,6 +663,8 @@ def run_scripts(root, files, invocations=None):
                 elif command in {"else", "elseif"}:
                     if scopes:
                         scopes[-1] = (scopes[-1][0], index, scopes[-1][2])
+                elif command == "set":
+                    variables[arguments[0]] = arguments[1]
                 elif command == "add_test" and arguments:
                     if arguments and arguments[0] == "NAME":
                         if "COMMAND" not in arguments[2:]:
@@ -647,7 +697,6 @@ def run_scripts(root, files, invocations=None):
                                 elif updated != test[2]:
                                     test[2] = None, test[2][1] and updated[1]
             if tests:
-                variables = dict(SET_VARIABLE.findall(content)) if invocations is not None else None
                 for _, arguments, value, _ in tests:
                     if not value[1]:
                         run.update(argument.rpartition("}")[2].lstrip("/") for argument in arguments)
