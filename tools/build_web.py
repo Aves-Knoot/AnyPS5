@@ -64,6 +64,10 @@ def copy_sources(output):
     source = ROOT / "demo/web"
     files = [file for file in source.iterdir() if file.is_file()]
     names = {file.name for file in files}
+    for name in names | {".nojekyll"}:
+        destination = output / name
+        if destination.is_dir():
+            raise ValueError(f"Web file destination is a directory: {destination}")
     for file in output.iterdir():
         if file.name not in names and not file.is_dir():
             file.unlink()

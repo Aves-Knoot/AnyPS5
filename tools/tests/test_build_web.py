@@ -637,6 +637,38 @@ class LocalNativeArtifactTests(unittest.TestCase):
             self.assertEqual(marker.read_bytes(), (build_web.ROOT / "demo/web/app.mjs").read_bytes())
             self.assertTrue((build / "web/.nojekyll").exists())
 
+    def test_local_build_rejects_frontend_directory_conflicts(self):
+        for name in ("index.html", ".nojekyll"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                build = Path(directory).resolve()
+                output = build / "web"
+                native = output / "native"
+                native.mkdir(parents=True)
+                artifacts = [native / "relinker_wasm.mjs", native / "relinker_wasm.wasm"]
+                for artifact in artifacts:
+                    artifact.write_bytes(b"native")
+                conflict = output / name
+                conflict.mkdir()
+                nested = conflict / name
+                nested.write_bytes(b"keep")
+                (output / "app.mjs").write_bytes(b"previous")
+                (output / "obsolete.mjs").write_bytes(b"obsolete")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+                    build_web.main(["--build", str(build)])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn(str(conflict), stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertEqual(nested.read_bytes(), b"keep")
+                self.assertEqual((output / "app.mjs").read_bytes(), b"previous")
+                self.assertEqual((output / "obsolete.mjs").read_bytes(), b"obsolete")
+                nested.unlink()
+                conflict.rmdir()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(build_web.main(["--build", str(build)]), 0)
+                self.assertTrue(conflict.is_file())
+                for artifact in artifacts:
+                    self.assertEqual(artifact.read_bytes(), b"native")
 
     def test_copy_sources_removes_stale_files_without_touching_native_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
