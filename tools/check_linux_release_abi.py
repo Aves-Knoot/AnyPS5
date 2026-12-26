@@ -1,5 +1,6 @@
 import argparse
 import errno
+import gzip
 import io
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 
@@ -64,7 +66,7 @@ def check_archive(path, scratch):
     count = 0
     issues = []
     try:
-        with tarfile.open(path, "r|gz") as archive:
+        with gzip.open(path, "rb") as stream, tarfile.open(fileobj=stream, mode="r|") as archive:
             for member in archive:
                 parts = PurePosixPath(member.name).parts
                 if len(parts) != 2 or parts[0] != "libs" or not RUNTIME.search(parts[1]):
@@ -79,7 +81,9 @@ def check_archive(path, scratch):
                     raise ValueError(f"{path}:{member.name}: {error}") from error
                 issues.extend(f"{path}:{member.name}: {finding}" for finding in findings)
                 count += 1
-    except tarfile.TarError as error:
+            while stream.read(64 * 1024):
+                pass
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
         raise ValueError(f"{path}: {error}") from error
     if not count:
         raise ValueError(f"{path}: no runtime libraries under libs/")

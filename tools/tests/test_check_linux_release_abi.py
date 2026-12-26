@@ -121,6 +121,29 @@ Version needs section '.gnu.version_r' contains 2 entries:
                 stdout.detach()
                 stderr.detach()
 
+    def test_truncated_gzip_after_first_runtime_is_an_error(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                check_linux_release_abi, "read_version_info", return_value="No version information found in this file."):
+            root = Path(directory)
+            bundle = root / "prx-linux.tar.gz"
+            data = bytes(range(256)) * 4
+            with tarfile.open(bundle, "w:gz", compresslevel=0) as archive:
+                for name in ("libs/a.prx", "libs/b.prx"):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            self.assertEqual(check_linux_release_abi.check_archive(bundle, root / "runtime.elf"), (2, []))
+            complete = bundle.read_bytes()
+            for truncated in (complete[:1600], complete[:-8]):
+                with self.subTest(size=len(truncated)), patch.object(sys, "stdout", io.StringIO()) as output, \
+                        patch.object(sys, "stderr", io.StringIO()) as errors:
+                    bundle.write_bytes(truncated)
+                    with self.assertRaises(SystemExit) as raised:
+                        check_linux_release_abi.main([str(bundle)])
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(str(bundle), errors.getvalue())
+                    self.assertEqual(output.getvalue(), "")
+
     def test_bad_archive_names_the_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -129,7 +152,7 @@ Version needs section '.gnu.version_r' contains 2 entries:
             with self.assertRaises(ValueError) as raised:
                 check_linux_release_abi.check_archive(archive, root / "runtime.elf")
             self.assertIn(str(archive), str(raised.exception))
-            self.assertIn("not a gzip file", str(raised.exception))
+            self.assertIn("not a gzipped file", str(raised.exception).lower())
 
     def test_no_runtime_libraries_is_an_error(self):
         with tempfile.TemporaryDirectory() as directory:
