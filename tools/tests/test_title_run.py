@@ -212,6 +212,28 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(title_run.first_error("[notification] Welcome\n[notification] PICO-8: could not get access to /data.\nMake sure elfldr is running\n"), "[notification] PICO-8: could not get access to /data.")
         self.assertEqual(title_run.first_error("[notification] Welcome\nunhandled exception 'St13runtime_error'\n"), "unhandled exception 'St13runtime_error'")
 
+    def test_run_title_keeps_stdout_and_stderr_separate(self):
+        @contextlib.contextmanager
+        def running(command, cwd, env, stdout, stderr, **options):
+            stdout.write(out)
+            stderr.write(err)
+            yield SimpleNamespace(alive=lambda: False, exit_code=lambda: 1)
+
+        cases = [
+            (b"Loading 10%", b"[notification] failed to open save\n", "[notification] failed to open save"),
+            (b"Loading 10%", b"FATAL: abort()\n", "FATAL: abort()"),
+            (b"destroyed with GPU ", b"results pending\n", ""),
+            (b"FAIL: startup\n", b"FATAL: abort()\n", "FAIL: startup"),
+        ]
+        for index, (out, err, expected) in enumerate(cases):
+            with self.subTest(stdout=out, stderr=err), patch.object(title_run, "running", running):
+                run_dir = self.root / str(index)
+                run = title_run.run_title("test", self.root, run_dir, 1, {})
+                self.assertEqual((run_dir / "stdout.log").read_bytes(), out)
+                self.assertEqual((run_dir / "stderr.log").read_bytes(), err)
+                self.assertEqual(run["first_error"], expected)
+                self.assertEqual(run["warnings"]["destroyed with GPU results pending"], 0)
+
     def test_warning_counts(self):
         text = "[gpu] storage image 0x1 destroyed with GPU results pending\n" * 2
         self.assertEqual(title_run.warning_counts(text)["destroyed with GPU results pending"], 2)
