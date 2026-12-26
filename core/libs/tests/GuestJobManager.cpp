@@ -986,20 +986,30 @@ static void ConcurrentWaitCase() {
     }
 }
 
-static void ShutdownCrossWaitCase() {
+static void ShutdownQueuedCrossWaitCase(bool queue, std::uint32_t count) {
     Block block(SizeFor(2, 2, 4, 2, 2));
     ManagerObject manager;
     Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, nullptr) == 0);
     auto* factory = Factories(manager.storage, 0);
     ISequence* producer = nullptr;
     ISequence* consumer = nullptr;
-    Require(factory->Create(&producer, 1, 1, 1, 1, nullptr) == 0);
-    Require(factory->Create(&consumer, 1, 1, 1, 1, nullptr) == 0);
+    Require(factory->Create(&producer, 4, 2, 1, 1, nullptr) == 0);
+    Require(Factories(manager.storage, 1)->Create(&consumer, 2, 2, 1, 1, nullptr) == 0);
+    Order reservation;
+    if (count > 1) {
+        Require(consumer->Dispatch(GateJob, &reservation, 1, nullptr) == 0);
+        while (!reservation.started) std::this_thread::yield();
+    }
     Order order;
-    Require(producer->Dispatch(ShutdownGateJob, &order, 1, nullptr) == 0);
+    Require(producer->Dispatch(ShutdownGateJob, &order, count, nullptr) == 0);
     while (!order.started) std::this_thread::yield();
+    if (queue) {
+        Require(producer->SyncPoint() == 0);
+        Require(producer->Dispatch(LowJob, &order, 1, nullptr) == 0);
+    }
     ShutdownCrossWait state{producer};
     Require(consumer->Dispatch(ShutdownWaitOther, &state, 1, nullptr) == 0);
+    reservation.release = true;
     while (!state.entered) std::this_thread::yield();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     Require(!state.returned);
@@ -1012,10 +1022,18 @@ static void ShutdownCrossWaitCase() {
     });
     while (!stopping) std::this_thread::yield();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    Require(!stopped);
+    Require(!stopped && !state.returned);
     order.release = true;
     shutdown.join();
     Require(state.returned && stopped && order.next == 1);
+    Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, nullptr) == 0);
+    Require(Shutdown(manager.storage) == 0);
+}
+
+static void ShutdownCrossWaitCase() {
+    ShutdownQueuedCrossWaitCase(false, 1);
+    ShutdownQueuedCrossWaitCase(true, 1);
+    ShutdownQueuedCrossWaitCase(false, 4);
 }
 
 int RunJobManagerCase(const char* caseName) {
