@@ -11,7 +11,7 @@ import tempfile
 from guest_import_fixtures import executable
 from test_guest_intel_trampolines import main_fixture
 from test_guest_symbol_names import guest_module
-from test_macos_output import MachO, uleb
+from test_macos_output import MachO, import_fixture, relink, uleb
 from test_macos_sce_relro import FAULTS, runnable
 from test_macos_trace_imports import PLAIN, PROVIDER, START, library
 
@@ -78,54 +78,71 @@ def fixup_segments(data):
         opcode, immediate = data[offset] & 0xF0, data[offset] & 0x0F
         offset += 1
         if opcode == 0x20:
-            _, offset = uleb(data, offset)
-            found.append(machine.segments[immediate])
-        elif opcode not in (0x10, 0x50):
+            target, offset = uleb(data, offset)
+            segment = machine.segments[immediate]
+        elif opcode == 0x50:
+            for _ in range(immediate):
+                found.append((segment, target, "rebase"))
+                target += 8
+        elif opcode != 0x10:
             raise AssertionError(f"rebase opcode {opcode:#x} is not decoded")
     offset, end = machine.dyld_info[2], machine.dyld_info[2] + machine.dyld_info[3]
     while offset < end and data[offset] != 0x00:
         opcode, immediate = data[offset] & 0xF0, data[offset] & 0x0F
         offset += 1
         if opcode == 0x70:
-            _, offset = uleb(data, offset)
-            found.append(machine.segments[immediate])
+            target, offset = uleb(data, offset)
+            segment = machine.segments[immediate]
+        elif opcode == 0x90:
+            found.append((segment, target, "bind"))
+            target += 8
         elif opcode == 0x40:
             offset = data.index(b"\0", offset) + 1
         elif opcode == 0x60:
             _, offset = uleb(data, offset)
-        elif opcode not in (0x30, 0x50, 0x90):
+        elif opcode not in (0x30, 0x50):
             raise AssertionError(f"bind opcode {opcode:#x} is not decoded")
     return machine, found
 
 
-def dyld_info_fixups(path):
-    data = bytearray(path.read_bytes())
-    machine = MachO(data)
-    offset = 32
-    for _ in range(struct.unpack_from("<I", data, 16)[0]):
-        command, size = struct.unpack_from("<II", data, offset)
-        if command == 0x19 and data[offset + 8:offset + 24].rstrip(b"\0") == b"__APS5DATA":
-            section = offset + 72
-            struct.pack_into("<Q", data, section + 40, machine.segment("__APS5DATA")["vmsize"])
-        offset += size
-    widened = path.with_suffix(".dyld_info")
-    widened.write_bytes(data)
-    return subprocess.run(["xcrun", "dyld_info", "-fixups", str(widened)], capture_output=True, text=True, timeout=30)
+def check_fixup_sections(name, path):
+    machine, fixups = fixup_segments(path.read_bytes())
+    assert fixups, name
+    for segment, target, _ in fixups:
+        assert segment["initprot"] & PROT_EXEC == 0, (name, "dyld fixup into an executable segment", segment)
+        for address in (segment["vmaddr"] + target, segment["vmaddr"] + target + 7):
+            sections = [section for (owner, section), (start, size, _) in machine.sections.items()
+                        if owner == segment["name"] and start <= address < start + size]
+            assert len(sections) == 1, (name, segment["name"], hex(address), sections)
+    if sys.platform == "darwin":
+        listing = subprocess.run(["xcrun", "dyld_info", "-fixups", str(path)], capture_output=True, text=True, timeout=30)
+        assert listing.returncode == 0 and "executable segment" not in listing.stdout + listing.stderr, (name, listing.returncode, listing.stdout, listing.stderr)
+    return machine, fixups
 
 
 def check_output(name, path, guest_segment):
-    data = path.read_bytes()
-    machine, fixups = fixup_segments(data)
-    assert fixups, name
-    for segment in fixups:
-        assert segment["initprot"] & PROT_EXEC == 0, (name, "dyld fixup into an executable segment", segment)
+    machine, _ = check_fixup_sections(name, path)
     patched = machine.segment(guest_segment)
     assert (patched["maxprot"], patched["initprot"]) == (7, 5), (name, patched)
     bind_offset, bind_size = machine.dyld_info[2], machine.dyld_info[3]
-    assert b"_mprotect\0" in data[bind_offset:bind_offset + bind_size], name
-    if sys.platform == "darwin":
-        listing = dyld_info_fixups(path)
-        assert listing.returncode == 0 and "executable segment" not in listing.stdout + listing.stderr, (name, listing.returncode, listing.stdout, listing.stderr)
+    assert b"_mprotect\0" in machine.data[bind_offset:bind_offset + bind_size], name
+
+
+def check_data_sections(relinker, work):
+    for slot in (0x5FFC, 0x6000):
+        name = f"data-{slot:x}"
+        image = import_fixture()
+        program_header(image, 1, (PT_LOAD, 6, 0x5000, 0x5000, 0x5000, 0x1000, 0x2000, 0x1000))
+        struct.pack_into("<Q", image, 0x5C18, slot)
+        image[0x4015:0x4019] = rip(0x4013, 6, slot)
+        relink(relinker, work, name, image)
+        machine, fixups = check_fixup_sections(name, work / name)
+        segment = machine.segment("__ELF1")
+        for expected in (0, slot - 0x5000):
+            assert (segment, expected, "bind") in fixups, (name, expected, fixups)
+        assert (segment["filesize"], segment["vmsize"]) == (0x1000, 0x2000), segment
+        assert machine.sections[("__ELF1", "__data")] == (segment["vmaddr"], 0x1000, segment["fileoff"])
+        assert machine.sections[("__ELF1", "__bss")] == (segment["vmaddr"] + 0x1000, 0x1000, 0)
 
 
 def sign(path):
@@ -209,6 +226,7 @@ def main():
     native = runnable()
     with tempfile.TemporaryDirectory(prefix="anyps5-macos-exec-fixups-") as directory:
         work = Path(directory)
+        check_data_sections(relinker, work)
         check_executables(relinker, work, native)
         check_modules(relinker, work, native)
     print("macOS executable-segment fixup tests passed" + ("" if native else " (Mach-O structure only)"))

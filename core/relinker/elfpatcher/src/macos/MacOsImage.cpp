@@ -56,6 +56,7 @@ constexpr std::uint32_t VmProtRead = 1;
 constexpr std::uint32_t VmProtWrite = 2;
 constexpr std::uint32_t VmProtExecute = 4;
 
+constexpr std::uint32_t SectionZeroFill = 0x1;
 constexpr std::uint32_t SectionModInitFuncPointers = 0x9;
 
 constexpr std::uint8_t RebaseTypePointer = 1;
@@ -986,6 +987,7 @@ std::vector<std::uint8_t> WriteMacOsImage(MacOsImageInput& input) {
         input.Rebases.push_back(metaRva + static_cast<std::uint32_t>(initPointer));
         dataSections.push_back({"__mod_init_func", initPointer, 8, SectionModInitFuncPointers, 3});
     }
+    dataSections.push_back({"__slots", startSlot, metaEnd - startSlot, 0, 3});
     if (input.Executable) {
         input.Binds.push_back({"_Aps5StartGuest_nid_no_patch", metaRva + static_cast<std::uint32_t>(startSlot)});
         if (input.TraceImports)
@@ -1047,16 +1049,22 @@ std::vector<std::uint8_t> WriteMacOsImage(MacOsImageInput& input) {
         if (imageBase + end < LowReserveEnd) segments.push_back({"__APS5LOW", end, LowReserveEnd - imageBase - end, 0, {}, {}});
     }
     for (std::size_t index = guestSegments; index < segments.size(); ++index) {
-        auto& data = segments[index].Data;
-        if (segments[index].Sections.empty()) {
+        auto& segment = segments[index];
+        auto& data = segment.Data;
+        if (segment.Sections.empty()) {
             auto used = data.size();
             while (used != 0 && data[used - 1] == 0) --used;
             data.resize(used);
         }
         const auto entryPatchEnd = std::max(traceEntryPatch, relroEntryPatch) + 4;
-        if (segments[index].Name == "__APS5TEXT" && (traceEntryPatch != 0 || relroEntryPatch != 0) && data.size() < entryPatchEnd)
+        if (segment.Name == "__APS5TEXT" && (traceEntryPatch != 0 || relroEntryPatch != 0) && data.size() < entryPatchEnd)
             data.resize(entryPatchEnd, 0);
         data.resize(AlignUp(data.size(), PageSize), 0);
+        if (segment.Sections.empty() && (segment.Protection & (VmProtWrite | VmProtExecute)) == VmProtWrite) {
+            if (!data.empty()) segment.Sections.push_back({"__data", 0, data.size(), 0, 3});
+            if (data.size() < segment.MemorySize)
+                segment.Sections.push_back({"__bss", data.size(), segment.MemorySize - data.size(), SectionZeroFill, 3});
+        }
     }
 
     std::vector<std::uint8_t> rebase;
@@ -1285,7 +1293,8 @@ std::vector<std::uint8_t> WriteMacOsImage(MacOsImageInput& input) {
             const auto& section = segment.Sections[sectionIndex];
             const auto at = segmentCommandOffsets[index] + 72 + sectionIndex * 80;
             Io::WriteU64(commands, at + 32, imageBase + segment.Rva + section.Offset);
-            Io::WriteU32(commands, at + 48, static_cast<std::uint32_t>(segment.FileOffset + section.Offset));
+            if (section.Flags != SectionZeroFill)
+                Io::WriteU32(commands, at + 48, static_cast<std::uint32_t>(segment.FileOffset + section.Offset));
         }
     }
     writeSegment(linkeditCommand, imageBase + imageEnd, AlignUp(linkeditSize, PageSize), linkeditOffset, linkeditSize);
