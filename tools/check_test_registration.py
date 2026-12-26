@@ -334,7 +334,10 @@ def commands(content):
                     break
             else:
                 raise ValueError(f"unterminated {name} command at position {command.start()}")
-            yield name, []
+            if name in {"if", "elseif"}:
+                yield name, [content[command.end():parsed_until - 1].strip()]
+            else:
+                yield name, []
             continue
         position, arguments = command.end(), []
         length = len(content)
@@ -598,6 +601,45 @@ def is_disabled(value):
     return value is not None and value.upper() in ("1", "ON", "YES", "TRUE", "Y")
 
 
+def cmake_condition_value(condition):
+    token = ARGUMENT.fullmatch(condition)
+    if not token:
+        return None if condition else False
+    if condition.startswith('"'):
+        condition = condition[1:-1]
+    elif token.group("equals") is not None:
+        width = len(token.group("equals")) + 2
+        condition = condition[width:-width].removeprefix("\n")
+    value = condition.upper()
+    if value in ("1", "ON", "YES", "TRUE", "Y"):
+        return True
+    if value in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"):
+        return False
+    return None
+
+
+def reachable_commands(content):
+    branches = []
+    active = True
+    for command, arguments in commands(content):
+        if command == "if":
+            branches.append((active, active, False))
+        if command in {"if", "elseif", "else"} and branches:
+            parent, remaining, conditional = branches[-1]
+            value = True if command == "else" else cmake_condition_value(arguments[0])
+            active = remaining and value is not False
+            if active and (conditional or value is None):
+                yield (command if conditional else "if"), arguments
+                conditional = True
+            branches[-1] = parent, remaining and value is not True, conditional
+        elif command == "endif" and branches:
+            active, _, conditional = branches.pop()
+            if conditional:
+                yield command, arguments
+        elif active:
+            yield command, arguments
+
+
 def run_scripts(root, files, invocations=None):
     run = set()
     root_path = Path(root)
@@ -606,7 +648,7 @@ def run_scripts(root, files, invocations=None):
             content = source_path(root_path, name).read_text(encoding="utf-8", errors="replace")
             tests = []
             scopes = []
-            for index, (command, arguments) in enumerate(commands(content)):
+            for index, (command, arguments) in enumerate(reachable_commands(content)):
                 if command in SCOPE_START:
                     scopes.append((index, index, command))
                 elif command.removeprefix("end") in SCOPE_START:
