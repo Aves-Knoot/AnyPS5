@@ -93,6 +93,26 @@ class UnbuiltExportTests(unittest.TestCase):
         })
         self.assertEqual(self.unbuilt(root, ["core/libs/prx/libc/src/exception/Exports.cpp"]), [Path("core/libs/prx/libc/src/exception/Orphan.cpp")])
 
+    def test_prx_root_includes_count_as_built(self):
+        root = self.tree({
+            "core/libs/prx/libBackend/Export.cpp": '#include "prx/libShared/Export.cpp"\n',
+            "core/libs/prx/libShared/Export.cpp": '#include "Nested.cpp"\nint APS5_VABI shared() { return 1; }\n',
+            "core/libs/prx/libShared/Nested.cpp": "int APS5_VABI nested() { return 2; }\n",
+            "core/libs/prx/libShared/Orphan.cpp": "int APS5_VABI orphan() { return 3; }\n",
+        })
+        built = ["core/libs/prx/libBackend/Export.cpp"]
+        orphan = Path("core/libs/prx/libShared/Orphan.cpp")
+        self.assertEqual(self.unbuilt(root, built), [orphan])
+
+        local = root / "core/libs/prx/libBackend/prx/libShared/Export.cpp"
+        local.parent.mkdir(parents=True)
+        local.write_text("int APS5_VABI local() { return 4; }\n", encoding="utf-8")
+        self.assertEqual(self.unbuilt(root, built), [
+            Path("core/libs/prx/libShared/Export.cpp"),
+            Path("core/libs/prx/libShared/Nested.cpp"),
+            orphan,
+        ])
+
     def test_documentation_includes_do_not_compile_an_export(self):
         snippets = (
             '/* example\n#include "Forgotten.cpp"\n*/\n',
