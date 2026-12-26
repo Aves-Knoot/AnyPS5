@@ -280,6 +280,35 @@ class ProgressHistoryTests(unittest.TestCase):
                 progress_history.save_cache(loop, "rules", {})
             self.assertTrue(loop.is_symlink())
             self.assertEqual(list(Path(directory).iterdir()), [loop])
+    def test_archived_read_failure_preserves_cache_and_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "reports"
+            cache = root / "counts.json"
+            args = [str(output), "--cache", str(cache), "--csv"]
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            commit(root, "2026-01-01", "first", "int APS5_VABI A() { return 0; }\n")
+            with patch.multiple(progress, ROOT=root, PRX=root / "core/libs/prx", OPCODES=root / OPCODES), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                progress_history.main(args)
+                previous = {path: path.read_bytes() for path in (cache, *output.iterdir())}
+                commit(root, "2026-01-02", "second", "int APS5_VABI B() { return 0; }\n")
+                for module, reader in ((progress, "collect_libraries"), (progress.shader_scan, "read_tree"),
+                                       (progress.isa_profiles, "load_gfx1013_forms"), (progress, "collect_shaders")):
+                    with self.subTest(reader=reader):
+                        stderr = io.StringIO()
+                        with patch.object(module, reader, side_effect=OSError("read failed")), \
+                                contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+                            progress_history.main(args)
+                        self.assertEqual(raised.exception.code, 2)
+                        self.assertIn("read failed", stderr.getvalue())
+                        self.assertEqual({path: path.read_bytes() for path in previous}, previous)
+
+                progress_history.main(args)
+                points = json.loads((output / "history.json").read_text(encoding="utf-8"))
+                self.assertEqual([point["date"] for point in points], ["2026-01-01", "2026-01-02"])
+                self.assertEqual(points[-1]["shader_metric"], "legacy")
+
     def test_git_measurement_failure_preserves_reports_and_cache_until_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
