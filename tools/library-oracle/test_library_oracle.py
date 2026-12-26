@@ -224,7 +224,8 @@ class KnownTests(unittest.TestCase):
             replay_binary = Path(directory) / "library_oracle_replay"
             replay_binary.write_bytes(b"")
             golden = Path(directory) / "libc.golden.tsv"
-            golden.write_text("libc-pass\tcase\nlibc-change\tcase\nlibc-new\tcase\nskipped-case\tcase\n", encoding="utf-8")
+            cases = ("libc-pass", "libc-change", "libc-new", "skipped-case")
+            golden.write_text("".join(f"{case}\tlib\tf\t-\tret\tok\t0\t-\n" for case in cases), encoding="utf-8")
             findings = {"libc-change": ("throw", "new detail"), "libc-new": ("diff", "new finding")}
             with mock.patch.object(library_oracle, "fetch", return_value=golden) as fetch, \
                  mock.patch.object(library_oracle, "replay", return_value=(findings, "compared 3")) as replay, \
@@ -429,6 +430,40 @@ class OutputTests(unittest.TestCase):
         self.replay_binary = Path(directory.name) / "library_oracle_replay"
         self.replay_binary.write_bytes(b"")
 
+    def test_skipped_rows_do_not_retire_known_findings(self):
+        from functools import partial
+        with tempfile.TemporaryDirectory() as directory:
+            golden = Path(directory) / "rtc.golden.tsv"
+            golden.write_text("f\tlib\tx\t-\tret\tok\t0\t-\n"
+                              "b\tlib\tf\t-\tret\tok\t0\t-\n"
+                              "c\tlib\tg\t-\tret\tok\t0\t-\n"
+                              "flags\tlib\tg\t-\tr64,none\tok\t0\t-\n"
+                              "status\tlib\tg\t-\tret\tfailed\t0\t-\n"
+                              "short\tlib\tg\t-\tret\tok\t0\n"
+                              "excluded\tlib\th\t-\tret\tok\t0\t-\n", encoding="utf-8")
+            known = Path(directory) / "known.tsv"
+            retained = ("b\tdiff\tunrun\tret=0x3\n"
+                        "excluded\tthrow\tfunction skipped\n"
+                        "f\tcrash\tknown crash\n"
+                        "flags\tdiff\tvalue\tret=0x2\n"
+                        "h\tskip\tenvironment\n"
+                        "short\tcrash\tincomplete\n"
+                        "status\thang\tno result\n")
+            known.write_text(retained + "c\tdiff\tfixed\tret=0x4\n", encoding="utf-8")
+            args = ["rtc", "--known", str(known), "--replay", str(self.replay_binary)]
+            crash = Done(3, "", "RUN\tf\n")
+            retry = Done(0, "SUMMARY\tcompared 1\tmismatched 0\tskipped 5\n", "RUN\tc\n")
+            run = Script(crash, retry, crash, retry)
+            with mock.patch.object(library_oracle, "fetch", return_value=golden), \
+                    mock.patch.object(library_oracle, "replay", partial(library_oracle.replay, run=run)), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(library_oracle.main(args), 0)
+                self.assertEqual(library_oracle.main([*args, "--write-known"]), 0)
+            self.assertEqual(run.commands[1][2:4], ["--skip", "f,h"])
+            self.assertIn("NOW MATCHES\tc\t", stdout.getvalue())
+            self.assertEqual(stdout.getvalue().count("NOW MATCHES"), 1)
+            self.assertEqual(known.read_text(encoding="utf-8"), retained)
+
     def test_write_known_reports_a_non_ascii_path_as_utf8(self):
         from contextlib import redirect_stdout
         from unittest.mock import patch
@@ -467,7 +502,7 @@ class OutputTests(unittest.TestCase):
     def run_main(self, families, replies, arguments=()):
         with tempfile.TemporaryDirectory() as directory:
             golden = Path(directory) / "x.golden.tsv"
-            golden.write_text("a\tcall\n", encoding="utf-8")
+            golden.write_text("a\tlib\tf\t-\tret\tok\t0\t-\n", encoding="utf-8")
             known = Path(directory) / "known.tsv"
             known.write_text("known\tmissing\treason\n", encoding="utf-8")
             fetched = [golden if reply else library_oracle.urllib.error.URLError("timed out") for reply in replies]
