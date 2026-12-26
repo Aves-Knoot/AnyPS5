@@ -41,9 +41,10 @@ def tracker_rows(text):
         name = cells[0].removeprefix("`").removesuffix("`")
         if len(cells) != 3 or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_.$]{0,511}", name):
             raise ValueError(f"invalid import row at line {line}")
+        links = re.sub(r"<br[ \t]*/?>", " ", cells[2], flags=re.I)
         numbers = sorted({int(n) for n in re.findall(
             r"(?:^|[\s(<])https://(?:www\.)?github\.com/boykopovar/AnyPS5/pull/([1-9][0-9]{0,8})"
-            r"(?=$|[\s)>/?#]|[.,;](?:\s|$))", cells[2], re.I)})
+            r"(?=$|[\s)>/?#]|[.,;](?:\s|$))", links, re.I)})
         if name in rows or len(rows) >= 2048 or len(numbers) > 64:
             raise ValueError(f"duplicate import or tracker limit at line {line}")
         rows[name] = dict(line=line, kind=cells[1], links=numbers)
