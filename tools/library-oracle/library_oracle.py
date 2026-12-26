@@ -153,6 +153,7 @@ def environment(modules):
 def replay(binary, modules, golden, skip, timeout, run=subprocess.run):
     skipped = set(skip)
     failures = {}
+    differences = {}
     while True:
         command = [str(binary), str(modules)] + (["--skip", ",".join(sorted(skipped))] if skipped else []) + [str(golden)]
         hung = False
@@ -163,14 +164,22 @@ def replay(binary, modules, golden, skip, timeout, run=subprocess.run):
             code, output, errors, hung = None, text(expired.stdout), text(expired.stderr), True
         findings = dict(failures)
         summary = None
-        for line in output.splitlines():
-            fields = line.split("\t")
+        for line in output.splitlines(keepends=True):
+            fields = line.rstrip("\r\n").split("\t")
             if fields[0] in ("DIFF", "MISSING", "BADSPEC") and len(fields) > 2:
                 detail = "\t".join(fields[2:])
-                findings[fields[1]] = ("throw" if fields[0] == "DIFF" and " threw '" in detail else fields[0].lower(), detail)
+                case = fields[1]
+                findings[case] = ("throw" if fields[0] == "DIFF" and " threw '" in detail else fields[0].lower(), detail)
+                if fields[0] == "DIFF" and line.endswith("\n"):
+                    previous = differences.setdefault(case, findings[case])
+                    if previous != findings[case]:
+                        raise SystemExit(f"{golden}: {case}: replay difference changed from {previous[1]} to {detail}")
             elif fields[0] == "SUMMARY":
                 summary = " ".join(fields[1:])
         if not hung and code == 0 and summary is not None:
+            for case, previous in differences.items():
+                if findings.get(case) != previous:
+                    raise SystemExit(f"{golden}: {case}: retry did not reproduce {previous[1]}")
             return findings, summary
         started = [line.split("\t", 1)[1] for line in errors.splitlines() if line.startswith("RUN\t")]
         if not started or started[-1] in skipped:
