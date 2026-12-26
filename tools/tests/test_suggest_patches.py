@@ -327,6 +327,31 @@ class PatchAdvisorTests(unittest.TestCase):
                 self.assertIn("duplicate JSON key", errors.getvalue())
                 run.assert_not_called()
 
+    @patch.object(suggest_patches, "load_catalog", wraps=suggest_patches.load_catalog)
+    @patch.object(suggest_patches.subprocess, "run")
+    def test_invalid_param_selectors_fail_before_lookup(self, run, lookup):
+        run.return_value = subprocess.CompletedProcess([], 0, VERIFIED, "")
+        for field in ("titleId", "contentVersion"):
+            for value in ("   ", self.entry[field] + "\n"):
+                metadata = {"titleId": self.entry["titleId"], "contentVersion": self.entry["contentVersion"]}
+                metadata[field] = value
+                self.param.write_text(json.dumps(metadata), encoding="utf-8")
+                self.write_index([dict(self.entry, **metadata)])
+                with self.subTest(field=field, value=value):
+                    output, errors = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                        self.assertEqual(self.advise(), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(field, errors.getvalue())
+                    with contextlib.redirect_stdout(output):
+                        self.assertEqual(self.advise("--json"), 2)
+                    report = json.loads(output.getvalue())
+                    self.assertEqual(report["status"], "error")
+                    self.assertEqual(report["entries"], [])
+                    self.assertIn(field, report["error"])
+                    lookup.assert_not_called()
+                    run.assert_not_called()
+
     @patch.object(suggest_patches.subprocess, "run")
     def test_byte_order_mark_is_accepted_in_param_json(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, VERIFIED, "")
