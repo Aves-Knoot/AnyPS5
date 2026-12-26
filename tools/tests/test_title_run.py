@@ -992,6 +992,23 @@ class PreparationTests(unittest.TestCase):
                 self.assertIn(message, errors.getvalue())
                 discover.assert_not_called()
 
+    def test_comparison_refuses_missing_function_without_name(self):
+        import io
+        path = self.root / "comparison.json"
+        for fields in ({}, {"name": None}, {"name": 42}, {"name": ""}):
+            with self.subTest(fields=fields):
+                entry = {"library": None, "calls": 1, **fields}
+                run = {"outcome": "crashed", "report": {"missing": [entry]}}
+                path.write_text(json.dumps(summary({"PPSA00001": {"name": "Test", "runs": [run]}})), encoding="utf-8")
+                errors = io.StringIO()
+                with patch.object(title_run, "discover", return_value={}) as discover, \
+                        contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                    title_run.main(["--games", str(self.root), "--compare", str(path), "--json"])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("comparison title PPSA00001", errors.getvalue())
+                self.assertIn("missing function", errors.getvalue())
+                discover.assert_not_called()
+
     def test_input_audit_title_catalog_checks_each_object(self):
         path = self.root / "titles.json"
         for text, message in (
@@ -2739,6 +2756,23 @@ class RunReportTests(unittest.TestCase):
         self.assertIsNone(report["missing"])
         self.assertEqual(report["shaders"], {"compiled": None, "failed": None, "cacheHits": None})
         self.assertIsNone(report["unsupported"])
+
+    def test_bad_native_function_name_keeps_other_metrics(self):
+        valid = {"library": None, "name": "sceExample", "calls": None}
+        previous = self.read(self.report(missing={"functions": [valid]}))
+        self.assertEqual(previous["missing"], [valid])
+        before = summary({"PPSA00001": {"name": "Test", "runs": [{"outcome": "crashed", "report": previous}]}})
+        title_run.validate_comparison(before)
+        for fields in ({}, {"name": None}, {"name": 42}, {"name": ""}):
+            with self.subTest(fields=fields):
+                functions = [{"library": None, "calls": 1, **fields}, {"library": "libExample", "name": "other", "calls": 1}]
+                report = self.read(self.report(missing={"functions": functions}))
+                now = summary({"PPSA00001": {"name": "Test", "runs": [{"outcome": "crashed", "report": report}]}})
+                compared = title_run.compare_runs(now, before)
+                self.assertIn("| Test | PPSA00001 | Missing functions | 1 | not recorded |", title_run.render_compare(compared))
+                self.assertIsNone(compared["PPSA00001"]["missingFunctions"])
+                self.assertEqual(report["averageFps"], 59.9)
+                self.assertEqual(report["shaders"]["compiled"], 12)
 
     def test_list_entries_that_are_not_objects_are_dropped(self):
         report = self.read(self.report(missing={"functions": [1, {"name": "f", "calls": None}]}))

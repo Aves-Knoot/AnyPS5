@@ -355,7 +355,10 @@ def read_report(path):
     coverage, run, shaders = section(document, "coverage"), section(document, "run"), section(document, "shaders")
     missing, truncated = section(document, "missing"), section(document, "truncated")
     functions, unsupported = missing.get("functions"), shaders.get("unsupported")
-    functions = [entry for entry in functions if isinstance(entry, dict)] if isinstance(functions, list) else functions
+    if isinstance(functions, list):
+        functions = [entry for entry in functions if isinstance(entry, dict)]
+        if any(not isinstance(entry.get("name"), str) or not entry["name"] for entry in functions):
+            functions = None
     unsupported = [entry for entry in unsupported if isinstance(entry, dict)] if isinstance(unsupported, list) else unsupported
     return {"averageFps": run.get("averageFps"),
             "frameMs": section(run, "frameMs") or None,
@@ -398,6 +401,9 @@ def validate_comparison(document):
                 value = report.get(key)
                 if value is not None and (not isinstance(value, list) or any(not isinstance(entry, dict) for entry in value)):
                     raise ValueError(f"comparison title {title_id} report {key} must be a list of objects")
+            for entry in report.get("missing") or []:
+                if not isinstance(entry.get("name"), str) or not entry["name"]:
+                    raise ValueError(f"comparison title {title_id} report missing function needs a nonempty string name")
 
 
 def frame_is_uniform(path, tolerance=8):
