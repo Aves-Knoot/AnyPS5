@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from guest_import_fixtures import executable
+from test_macos_output import MachO
 
 
 PROVIDER = "#include <unistd.h>\nint shared(void) { _exit(11); }\n"
@@ -78,19 +79,20 @@ def main():
             libraries = {name: library(work, name, code) for name, code in (
                 ("a", PROVIDER), ("hook", HOOK), ("plain", PLAIN), ("libkernel", START))}
 
-        for name, options, libc, symbol_info, symbol, relocation, expected, entries in (
-                ("untraced", (), "hook", 0x12, "shared#A#B", 6, 11, 0),
-                ("traced", ("--trace-imports",), "hook", 0x12, "shared#A#B", 6, 77, 1),
-                ("fixed-base", ("--trace-imports", "--macos-fixed-base", "0x400000"), "hook", 0x12, "shared#A#B", 6, 77, 1),
-                ("data", ("--trace-imports",), "hook", 0x11, "shared#A#B", 6, 11, 0),
-                ("weak", ("--trace-imports",), "hook", 0x22, "shared#A#B", 6, 77, 1),
-                ("pointer", ("--trace-imports",), "hook", 0x12, "shared#A#B", 1, 77, 1),
-                ("pointer-data", ("--trace-imports",), "hook", 0x11, "shared#A#B", 1, 11, 0),
-                ("weak-unresolved", ("--trace-imports",), "hook", 0x22, "absent#A#B", 6, 33, 1),
-                ("unsupported", ("--trace-imports",), "plain", 0x12, "shared#A#B", 6, None, 0)):
+        for name, options, libc, dependency, symbol_info, symbol, relocation, expected, entries in (
+                ("untraced", (), "hook", "libc.prx", 0x12, "shared#A#B", 6, 11, 0),
+                *(("traced-" + dependency, ("--trace-imports",), "hook", dependency, 0x12, "shared#A#B", 6, 77, 1)
+                  for dependency in ("libc.prx", "libc.sprx", "libc.suprx", "libc.debug_prx")),
+                ("fixed-base", ("--trace-imports", "--macos-fixed-base", "0x400000"), "hook", "libc.prx", 0x12, "shared#A#B", 6, 77, 1),
+                ("data", ("--trace-imports",), "hook", "libc.prx", 0x11, "shared#A#B", 6, 11, 0),
+                ("weak", ("--trace-imports",), "hook", "libc.prx", 0x22, "shared#A#B", 6, 77, 1),
+                ("pointer", ("--trace-imports",), "hook", "libc.prx", 0x12, "shared#A#B", 1, 77, 1),
+                ("pointer-data", ("--trace-imports",), "hook", "libc.prx", 0x11, "shared#A#B", 1, 11, 0),
+                ("weak-unresolved", ("--trace-imports",), "hook", "libc.prx", 0x22, "absent#A#B", 6, 33, 1),
+                ("unsupported", ("--trace-imports",), "plain", "libc.prx", 0x12, "shared#A#B", 6, None, 0)):
             case = work / name
             case.mkdir()
-            image = executable("a.prx", symbol=symbol, extra_dependencies=("libc.prx",))
+            image = executable("a.prx", symbol=symbol, extra_dependencies=(dependency,))
             image[0x4898 + 4] = symbol_info
             struct.pack_into("<Q", image, 0x4908, (1 << 32) | relocation)
             if symbol != "shared#A#B":
@@ -101,7 +103,10 @@ def main():
             result = relink(relinker, source, output, *options)
             assert result.returncode == 0, (name, result.stdout, result.stderr)
             if expected is not None and "--trace-imports" in options:
-                assert trace_entries(output.read_bytes()) == entries, (name, entries)
+                data = output.read_bytes()
+                dylibs = MachO(data).dylibs
+                assert dylibs.count("@rpath/libc.prx") == 1, (name, dylibs)
+                assert trace_entries(data) == entries, (name, entries)
             if not runnable:
                 continue
             (case / "libs").mkdir()

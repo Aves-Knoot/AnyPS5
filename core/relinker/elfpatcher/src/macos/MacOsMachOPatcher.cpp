@@ -69,8 +69,6 @@ std::vector<std::uint8_t> MacOsMachOPatcher::Patch(std::vector<std::uint8_t> sou
         image.GetRva(originalPltGotVaddr, 8);
     const auto relocations = Windows::WindowsRelocationBuilder().Apply(image, dynamicSection, originalHeaders, true);
     const auto needed = ReadNeededLibraries(dynamicSection);
-    if (traceImports && std::find(needed.begin(), needed.end(), "libc.prx") == needed.end())
-        throw Domain::RelinkerException("--trace-imports requires libc.prx among the libraries");
 
     const auto recordedHeaders = WithProcessParameterRecord(originalHeaders);
     MacOsImageInput input;
@@ -110,6 +108,8 @@ std::vector<std::uint8_t> MacOsMachOPatcher::Patch(std::vector<std::uint8_t> sou
         auto dylib = MachODependency(library, "@executable_path");
         if (std::find(input.Dylibs.begin(), input.Dylibs.end(), dylib) == input.Dylibs.end()) input.Dylibs.push_back(std::move(dylib));
     }
+    if (traceImports && std::find(input.Dylibs.begin(), input.Dylibs.end(), "@rpath/libc.prx") == input.Dylibs.end())
+        throw Domain::RelinkerException("--trace-imports requires libc.prx among the libraries");
     const bool kernel = std::find(input.Dylibs.begin(), input.Dylibs.end(), "@rpath/libkernel.prx") != input.Dylibs.end();
     for (const auto* library : {"@rpath/libkernel.prx", "@rpath/libc.prx"})
         if (std::find(input.Dylibs.begin(), input.Dylibs.end(), library) == input.Dylibs.end())
