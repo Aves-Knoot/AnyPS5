@@ -324,6 +324,50 @@ class BenchmarkCompareTests(unittest.TestCase):
         self.assertEqual(report["aggregate"]["metrics"]["fps"]["n"], 1)
         self.assertTrue(report["warnings"])
 
+    def test_rolling_snapshots_cannot_reuse_selected_intervals(self):
+        runs = self.abba()
+        for run in runs:
+            baseline = run["arm"] == "baseline"
+            frames = [9999, 10001] * 50 if baseline else [5000] * 200
+            count = 2 if run["pair"] == "2" else 1
+            intervals = [benchmark_interval(frames, i, i + 1, i * len(frames)) for i in range(count)]
+            data = benchmark_capture(intervals, BASE if baseline else CHANGE)
+            self.write_capture(run["capture"], data)
+            run["intervals"] = [0, 1]
+        for strict in (False, True):
+            with self.subTest(strict=strict), self.assertRaisesRegex(ValueError, "B2: duplicate measured interval 0"):
+                benchmark_compare.compare_benchmark_runs(self.write_series(runs), strict)
+
+        frames = [499999, 500001]
+        intervals = [benchmark_interval(frames, i, i + 1, i * len(frames)) for i in range(241)]
+        first, later = runs[0], runs[-1]
+        self.write_capture(first["capture"], benchmark_capture(intervals[:240]))
+        shifted = dict(benchmark_capture(intervals[1:]), intervals_dropped=1)
+        self.write_capture(later["capture"], shifted)
+        first["intervals"] = [238, 2]
+        later["intervals"] = [238, 2]
+        with self.assertRaisesRegex(ValueError, "A2: duplicate measured interval 239"):
+            benchmark_compare.compare_benchmark_runs(self.write_series([first, later]))
+
+        later["intervals"] = [239, 1]
+        benchmark_compare.compare_benchmark_runs(self.write_series([first, later]))
+        later["intervals"] = [238, 2]
+        self.write_capture(later["capture"], dict(shifted, cpu="Other CPU"))
+        benchmark_compare.compare_benchmark_runs(self.write_series([first, later]))
+        shifted["intervals"][238]["frame_us"].reverse()
+        self.write_capture(later["capture"], shifted)
+        benchmark_compare.compare_benchmark_runs(self.write_series([first, later]))
+
+        for run, frames in ((first, [500000, 500000]), (later, [450000, 550000])):
+            data = benchmark_capture([benchmark_interval(frames, gpu=0),
+                                      benchmark_interval([1000000], 1, 2, 2, gpu=0)])
+            self.write_capture(run["capture"], data)
+        for selection in ([0, 2], [1, 1]):
+            with self.subTest(selection=selection):
+                first["intervals"] = later["intervals"] = selection
+                report = benchmark_compare.compare_benchmark_runs(self.write_series([first, later]))
+                self.assertEqual(len(report["runs"]), 2)
+
     def test_relative_capture_paths_use_manifest_directory_not_working_directory(self):
         runs = self.abba()[:2]
         path = self.write_series(runs)
