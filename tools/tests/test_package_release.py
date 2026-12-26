@@ -828,6 +828,53 @@ class ReleasePackageTests(unittest.TestCase):
                         self.assertEqual({name: archive.extractfile(name).read() for name in expected}, expected)
             source.rmdir()
 
+    def test_libusb_license_in_native_archives(self):
+        (self.source / "core/libs/prx/libSceUsbd").mkdir()
+        (self.library.parent / "libSceUsbd.prx").write_bytes(b"patched USB library")
+        (self.unpatched.parent / "libSceUsbd.prx").write_bytes(b"unpatched USB library")
+        license_file = self.source / "3rdparty/libusb-cmake/LICENSE"
+        license_file.parent.mkdir(parents=True)
+        license_file.write_bytes(b"libusb license\r\n")
+        runtime = self.root / "toolchain"
+        runtime.mkdir()
+        for name in ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"):
+            (runtime / name).write_bytes(b"runtime")
+        for name in ("mimalloc.dll", "mimalloc-redirect.dll"):
+            (self.library.parent / name).write_bytes(b"allocator")
+        (self.build / "CMakeCache.txt").write_text("CMAKE_CXX_COMPILER:FILEPATH=" + (runtime / "g++.exe").as_posix() + "\n", encoding="utf-8")
+        (self.build / "core/relinker/relinker.exe").write_bytes(b"Windows executable")
+        implib = self.implib.parent / "libSceUsbd.dll.a"
+        implib.write_bytes(b"USB import archive")
+        with self.manifest.open("a", encoding="utf-8") as manifest:
+            manifest.write("libSceUsbd=" + implib.as_posix() + "\n")
+        member = "libs/licenses/libusb.txt"
+        for platform in ("linux", "windows"):
+            package_release.package(platform, self.build, self.output, "v1")
+            for variant in ("", "-unpatched"):
+                stem = f"prx-{platform}{variant}-v1"
+                with self.subTest(archive=stem + ".zip"), zipfile.ZipFile(self.output / (stem + ".zip")) as archive:
+                    self.assertEqual(archive.namelist().count(member), 1)
+                    self.assertEqual(archive.read(member), license_file.read_bytes())
+                with self.subTest(archive=stem + ".tar.gz"), tarfile.open(self.output / (stem + ".tar.gz")) as archive:
+                    self.assertEqual(archive.getnames().count(member), 1)
+                    self.assertEqual(archive.extractfile(member).read(), license_file.read_bytes())
+
+    def test_missing_or_empty_libusb_license_preserves_existing_assets(self):
+        package_release.package("linux", self.build, self.output, "v1")
+        previous = {file.name: file.read_bytes() for file in self.output.iterdir()}
+        (self.source / "core/libs/prx/libSceUsbd").mkdir()
+        for directory in (self.library.parent, self.unpatched.parent):
+            (directory / "libSceUsbd.prx").write_bytes(b"USB library")
+        license_file = self.source / "3rdparty/libusb-cmake/LICENSE"
+        license_file.parent.mkdir(parents=True)
+        for empty in (False, True):
+            with self.subTest(empty=empty):
+                if empty:
+                    license_file.touch()
+                with self.assertRaisesRegex(RuntimeError, r"Missing or empty release file: .*libusb-cmake[/\\]LICENSE"):
+                    package_release.package("linux", self.build, self.output, "v1")
+                self.assertEqual({file.name: file.read_bytes() for file in self.output.iterdir()}, previous)
+
     def test_quickjs_license_in_webkit_archives(self):
         (self.source / "core/libs/prx/libSceNKWebKit").mkdir()
         (self.library.parent / "libSceNKWebKit.prx").write_bytes(b"patched WebKit library")
