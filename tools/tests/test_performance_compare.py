@@ -966,6 +966,35 @@ class FrameIntervalSummaryTests(unittest.TestCase):
             replay_json.write_text(json.dumps({"frame_ms": {"each": [16.0, 17.0, 20.0]}}), encoding="utf-8")
             self.assertEqual(performance_compare.load_frame_intervals(replay_json), [16.0, 17.0, 20.0])
 
+    def test_invalid_flip_intervals_cannot_disappear(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "frame-timing.log"
+            prefix = "\n[FrameTiming] frame=1\n[FrameTiming] frame=2 flip_interval_ms=1.65e+1\n"
+            path.write_text(prefix, encoding="utf-8")
+            self.assertEqual(performance_compare.load_frame_intervals(path), [16.5])
+            for value in ("", "NaN", "inf", "bad", "45.0ms", "10e", "1.2.3", "0", "-1", "1e999", "16 flip_interval_ms=97"):
+                with self.subTest(value=value):
+                    path.write_text(prefix + f"[FrameTiming] frame=3 flip_interval_ms={value} output=1\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, r"frame-timing\.log:4: .*flip_interval_ms"):
+                        performance_compare.load_frame_intervals(path)
+
+    def test_malformed_flip_interval_stops_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.jsonl"
+            before = Path(directory) / "before.log"
+            after = Path(directory) / "after.log"
+            summary.write_text(json.dumps(SUMMARY) + "\n", encoding="utf-8")
+            before.write_text("[FrameTiming] frame=2 flip_interval_ms=16.5\n", encoding="utf-8")
+            after.write_text("[FrameTiming] frame=2 flip_interval_ms=16.5\n"
+                             "[FrameTiming] frame=3 flip_interval_ms=100e\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, performance_compare.__file__, summary, summary,
+                                     "--frame-intervals-base", before, "--frame-intervals-candidate", after, "--json"],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=5)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("after.log:2:", result.stderr)
+            self.assertIn("flip_interval_ms", result.stderr)
+
     def test_invalid_frame_intervals_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             empty_path = Path(directory) / "empty.txt"
