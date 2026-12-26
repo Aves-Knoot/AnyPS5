@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
-import { PATCH_LIMIT } from "../batch.mjs";
+import { CONVERSION_LIMIT, PATCH_LIMIT } from "../batch.mjs";
 import { translate } from "../i18n.mjs";
 
 const bytes = new Uint8Array([1, 2, 3]);
@@ -28,7 +28,7 @@ async function load(release, options = {}) {
   await module.link(async name => {
     const exports = name === "./batch.mjs" ? { batchMemoryEstimate() {}, batchOutputDirectory() {}, MEMORY_LIMIT: 0, PATCH_LIMIT }
       : name === "./i18n.mjs" ? { translate }
-      : { Archive: options.Archive ?? class {}, CONVERSION_LIMIT: 0, createPackageWriter() {},
+      : { Archive: options.Archive ?? class {}, CONVERSION_LIMIT, createPackageWriter() {},
           async loadRelinker() {
             if (!options.native) throw new Error("fixture-stop");
             return options.native;
@@ -83,6 +83,53 @@ for (const inputs of [[invalidArchive], [{ name: "good.zip", file: {} }, invalid
   await inspection.self.onmessage({ data: { type: "inspect", locale: "en", inputs } });
   const message = inspection.progress.find(event => event.type === "error")?.message;
   assert.equal(message, inputs.length > 1 ? invalidArchiveName + ": No PS5 app fixture" : "No PS5 app fixture");
+}
+
+const archiveContext = vm.createContext({ Uint8Array, Blob, WritableStream, AbortController });
+const archiveModule = new vm.SourceTextModule(readFileSync(new URL("../archive.mjs", import.meta.url), "utf8"), { context: archiveContext });
+await archiveModule.link(async name => {
+  const exports = name.startsWith("https:") ? { BlobReader: class {}, Uint8ArrayReader: class {}, ZipReader: class {}, ZipWriter: class {}, configure() {} }
+    : name === "./i18n.mjs" ? { translate }
+    : await import("../batch.mjs");
+  return new vm.SyntheticModule(Object.keys(exports), function() { for (const [key, value] of Object.entries(exports)) this.setExport(key, value); }, { context: archiveContext });
+});
+await archiveModule.evaluate();
+
+async function testRetainedArchiveLocale(initial, locale, count) {
+  const inspected = [];
+  const closed = [];
+  const worker = await load(valid("linux"), {
+    Archive: class extends archiveModule.namespace.Archive {
+      async inspect(report) {
+        inspected.push(this);
+        return super.inspect(report);
+      }
+      async close() {
+        closed.push(this);
+        await super.close();
+      }
+    },
+    native: {}
+  });
+  const file = new Blob([new Uint8Array([127, 69, 76, 70])]);
+  Object.defineProperty(file, "size", { value: file.size + 1 });
+  const inputs = Array.from({ length: count }, (_, index) => ({ name: "app" + index, files: [{ path: "main.elf", file }] }));
+  await worker.self.onmessage({ data: { type: "inspect", locale: initial, inputs } });
+  assert.equal(worker.progress.at(-1).type, "inspection-complete");
+  assert.equal(closed.length, count === 1 ? 0 : count);
+  await worker.self.onmessage({ data: { type: "convert", locale, target: "linux", mode: "memory" } });
+  const error = worker.progress.at(-1);
+  assert.equal(error.type, "error");
+  const expected = locale ?? "en";
+  const reading = worker.progress.find(item => item.phaseKey === "phaseReadingInput");
+  assert.ok(error.message.includes(translate(expected, "incorrectSize", { name: "main.elf" })), error.message);
+  assert.equal(reading.phase, translate(expected, "phaseReadingInput"));
+  assert.equal(inspected.length, count === 1 ? 1 : count + 1);
+  assert.equal(closed.length, inspected.length);
+  inspected.forEach((archive, index) => assert.equal(closed[index], archive));
+}
+for (const [initial, locale] of [["en", "es"], ["es", "en"], ["es", undefined], ["es", "es"]]) {
+  for (const count of [1, 2]) await testRetainedArchiveLocale(initial, locale, count);
 }
 
 const revisionSha = "0123456789abcdef0123456789abcdef01234567";

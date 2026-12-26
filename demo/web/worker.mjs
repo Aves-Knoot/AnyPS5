@@ -91,6 +91,7 @@ async function convertInput(item, index, native, libraries, data, destination, d
   try {
     const itemReport = reportFor(item, index);
     if (inputs.length > 1) await current.inspect(itemReport);
+    else current.locale = locale;
     const input = await current.conversionInput(data.target, data.toIntel, itemReport);
     if (data.mode === "memory" && summaries[index].pendingSelf) {
       const summary = summaries[index];
