@@ -470,6 +470,25 @@ class WebPackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
 
+    def test_web_package_preserves_previous_archive_above_publication_limits(self):
+        for expanded in (False, True):
+            with self.subTest(expanded=expanded), patch.object(package_release, "ROOT", self.root):
+                (self.root / "LICENSE").write_bytes(b"x" * (4096 if expanded else 1))
+                package_release.package_web(self.build, self.output, "v1", REVISION)
+                with zipfile.ZipFile(self.asset) as archive:
+                    total = sum(member.file_size for member in archive.infolist())
+                size = self.asset.stat().st_size
+                self.assertEqual(total > size, expanded)
+                limit = max(size, total)
+                with patch.object(package_release, "MAX_WEB_ARCHIVE_BYTES", limit):
+                    package_release.package_web(self.build, self.output, "v1", REVISION)
+                self.asset.write_bytes(b"previous asset")
+                with patch.object(package_release, "MAX_WEB_ARCHIVE_BYTES", limit - 1):
+                    with self.assertRaisesRegex(RuntimeError, "exceeds"):
+                        package_release.package_web(self.build, self.output, "v1", REVISION)
+                self.assertEqual(self.asset.read_bytes(), b"previous asset")
+                self.assertEqual(list(self.output.iterdir()), [self.asset])
+
     def test_missing_or_empty_web_file_preserves_previous_archive(self):
         file = self.build / "web/native/relinker_wasm.wasm"
         for empty in (False, True):

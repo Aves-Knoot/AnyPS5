@@ -17,6 +17,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 import package_headers
 
 ROOT = Path(__file__).resolve().parent.parent
+MAX_WEB_ARCHIVE_BYTES = 128 * 1024 * 1024
 WEB_FILES = ("index.html", "app.css", "app.mjs", "archive.mjs", "batch.mjs", "failure-report.mjs", "i18n.mjs", "output-directory.mjs", "worker.mjs",
              "native/relinker_wasm.mjs", "native/relinker_wasm.wasm", "LICENSE")
 
@@ -503,6 +504,10 @@ def package_web(build, output, version, revision):
                 add_zip_file(archive, file, member, epoch)
             manifest = "web-release.json" if epoch is None else dated_zip_info("web-release.json", epoch)
             archive.writestr(manifest, json.dumps({"tag": version, "revision": revision}) + "\n")
+            if sum(member.file_size for member in archive.infolist()) > MAX_WEB_ARCHIVE_BYTES:
+                raise RuntimeError(f"Expanded web release archive {name} exceeds {MAX_WEB_ARCHIVE_BYTES} bytes")
+        if asset.stat().st_size > MAX_WEB_ARCHIVE_BYTES:
+            raise RuntimeError(f"Web release archive {name} exceeds {MAX_WEB_ARCHIVE_BYTES} bytes")
         asset.replace(destination)
 
 
