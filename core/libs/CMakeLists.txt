@@ -693,6 +693,11 @@ if(BUILD_TESTING)
 
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        if(CMAKE_HOST_UNIX)
+            add_test(NAME thread_local_destructors_script COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_thread_local_destructors.py "${CMAKE_COMMAND}")
+            set_tests_properties(thread_local_destructors_script PROPERTIES TIMEOUT 30)
+        endif()
         set(public_header_compiler_args)
         if(APPLE)
             foreach(architecture IN LISTS CMAKE_OSX_ARCHITECTURES)
