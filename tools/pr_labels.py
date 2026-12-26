@@ -197,6 +197,9 @@ def has_numbers(body):
             summary = json.loads(text, object_pairs_hook=performance_compare.unique_json_object)
             if isinstance(summary, dict):
                 summary = performance_compare.validate(summary)
+                summary["commit"] = summary["commit"].strip()
+                if not summary["commit"]:
+                    continue
                 for earlier in summaries:
                     if earlier["commit"] != summary["commit"] and not performance_compare.compare(earlier, summary)["configuration_differences"]:
                         return True

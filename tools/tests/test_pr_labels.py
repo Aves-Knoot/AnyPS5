@@ -334,6 +334,17 @@ class NumbersTests(unittest.TestCase):
             with self.subTest(body=body[:40]):
                 self.assertEqual(pr_labels.has_numbers(body), expected)
 
+    def test_blank_commits_do_not_supply_capture_evidence(self):
+        title = "perf(core): compare"
+        labels = ["perf", "perf numbers missing"]
+        for commit in ("", " \t", " ab12", "ab12 "):
+            with self.subTest(commit=commit):
+                body = summary("ab12") + "\n" + summary(commit)
+                self.assertEqual(pr_labels.labels_for(pr(title, body)), (set(labels), set()))
+                self.assertEqual(pr_labels.labels_for(pr(title, body, labels)), (set(), set()))
+        body = "\n".join(summary(commit) for commit in (" ", "ab12", "cd34"))
+        self.assertEqual(pr_labels.labels_for(pr(title, body, labels)), (set(), {"perf numbers missing"}))
+
     def test_invalid_summary_not_counted(self):
         broken = json.loads(summary("b"))
         broken["presents"] = 0
