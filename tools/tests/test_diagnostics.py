@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_trace_digest import EVENTS, SUMMARY
+from test_trace_digest import EVENTS, SUMMARY, interval_line
 import diagnostic_engine as engine
 
 
@@ -363,6 +363,30 @@ class DiagnosticsTests(unittest.TestCase):
                     self.assertIsNone(item["metadata"]["summary"])
                     self.assertIn("Cannot use optional summary", item["quality"]["warnings"])
                     self.assertIn("performance", item)
+
+    def test_summary_dropped_event_finding(self):
+        clean = self.folder / "clean.jsonl"
+        clean.write_text(json.dumps(SUMMARY), encoding="utf8")
+        self.assertEqual(self.cli("findings", clean)["findings"], [])
+        path = self.folder / "summary.jsonl"
+        path.write_text(json.dumps(dict(SUMMARY, trace_dropped=True)), encoding="utf8")
+        result = self.cli("findings", path, "--severity", "high", "--compact", code=7)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(result["findings"]), 1)
+        entry = result["findings"][0]
+        self.assertEqual(entry["category"], "loss")
+        self.assertEqual(entry["evidence"], {"trace_dropped": True})
+        plan = self.cli("guide", "--input", path, code=7)
+        args = [path if arg == "INPUT" else arg for arg in plan["inspect_finding"]]
+        self.assertEqual(self.cli(*args, code=7)["findings"], [entry])
+        row = self.cli("compare", clean, path, code=7)["comparisons"][0]
+        self.assertEqual(row["new"], ["loss/Dropped trace data"])
+
+        rows = [interval_line(start, start + 30, 20, 5, trace_dropped=start != 0) for start in (0, 30, 60)]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf8")
+        result = self.cli("analyze", path, code=7)
+        self.assertEqual(result["findings"], [entry])
+        self.assertTrue(result["artifacts"][0]["quality"]["warnings"])
 
     def test_summary_and_compare(self):
         path = self.folder / "aps5-summary.jsonl"

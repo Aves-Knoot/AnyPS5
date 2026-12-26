@@ -507,7 +507,9 @@ def analyze_capture(path, options):
                     raise ValueError("empty summary")
                 item.update(kind="summary", metadata=records)
                 if any(r.get("trace_dropped") for r in records):
-                    item["quality"]["warnings"].append("Summary reports dropped events")
+                    item["quality"]["warnings"].append("Summary reports dropped trace data")
+                    finding(item, "loss", "trace_dropped", "Dropped trace data", {"trace_dropped": True}, "high",
+                            "The flag alone does not identify which data was lost", "Retry with a shorter capture")
                 if len(records) == 1:
                     row = records[0]
                     item["performance"] = {"frame_time_" + k + "_ms": row["frame_ms"][k] for k in performance.PERCENTILES}
