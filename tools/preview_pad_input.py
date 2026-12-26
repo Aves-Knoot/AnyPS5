@@ -1,9 +1,8 @@
 import argparse
 import stat
 import sys
-from pathlib import Path
 
-from pad_input import button_mask, next_sequence
+from pad_input import button_mask, next_sequence, resolve_command_path
 
 
 def main(argv=None):
@@ -11,7 +10,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Print a controller pulse without modifying its command file")
-    parser.add_argument("path", type=Path)
+    parser.add_argument("path")
     parser.add_argument("button", type=button_mask)
     parser.add_argument("--hold-ms", type=int, default=300)
     parser.add_argument("--left-stick", type=int, nargs=2, metavar=("X", "Y"))
@@ -31,9 +30,7 @@ def main(argv=None):
             parser.error("invalid touch coordinates, ID or active flag")
         touch = " touch(" + ",".join(map(str, args.touch)) + ")"
     try:
-        path = args.path.resolve() if args.path.is_symlink() else args.path
-        if path.is_symlink():
-            parser.error(f"symbolic link loop: {args.path}")
+        path = resolve_command_path(args.path)
         parent = path.parent
         if not parent.is_dir():
             parser.error(f"directory does not exist: {parent}")
