@@ -150,7 +150,7 @@ def environment(modules):
     return copy
 
 
-def replay(binary, modules, golden, skip, timeout, run=subprocess.run):
+def replay(binary, modules, golden, skip, timeout, run=subprocess.run, *, retry_skips=None):
     skipped = set(skip)
     failures = {}
     while True:
@@ -184,6 +184,8 @@ def replay(binary, modules, golden, skip, timeout, run=subprocess.run):
         else:
             failures[started[-1]] = ("crash", f"exit code {code}")
         skipped.add(started[-1])
+        if retry_skips is not None:
+            retry_skips.add(started[-1])
 
 
 def classify(known, findings, ran_cases):
@@ -198,11 +200,16 @@ def classify(known, findings, ran_cases):
     return new, expected, stale
 
 
-def case_ids(golden):
+def case_ids(golden, skip):
     ids = set()
     for line in Path(golden).read_text(encoding="utf-8", errors="replace").splitlines():
-        if line and not line.startswith("#"):
-            ids.add(line.split("\t", 1)[0])
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 8 or fields[5] != "ok" or "none" in fields[4].split(","):
+            continue
+        if fields[0] not in skip and fields[2] not in skip:
+            ids.add(fields[0])
     return ids
 
 
@@ -287,12 +294,14 @@ def main(argv=None):
             print(f"skipped, the {family} measurements are not cached and could not be downloaded: {error}")
             offline.append(family)
             continue
-        found, summary = replay(binary, modules, golden, skip, args.timeout)
+        retry_skips = set()
+        found, summary = replay(binary, modules, golden, skip, args.timeout, retry_skips=retry_skips)
         print(f"{family}: {summary}")
         if re.search(r"\bcompared 0\b", summary):
             idle.append(family)
+        else:
+            ran_cases |= case_ids(golden, skip | retry_skips)
         findings.update(found)
-        ran_cases |= case_ids(golden) - skip
     if len(offline) == len(families):
         return SKIPPED
     note = missing_warning(binary, modules, findings)
