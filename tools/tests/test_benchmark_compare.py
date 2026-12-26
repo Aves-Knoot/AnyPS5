@@ -195,6 +195,29 @@ class BenchmarkCompareTests(unittest.TestCase):
             self.assertIsNone(metrics[key])
         self.assertTrue(all(value is None for value in metrics["frame_ms"].values()))
 
+    def test_mixed_empty_interval_cannot_produce_a_measured_fps_regression(self):
+        baseline = benchmark_capture([benchmark_interval([10000] * 100),
+                                      benchmark_interval([10000] * 100, start=1, end=2, first=100)])
+        self.write_capture("base.gz", baseline)
+        series = self.write_series([{"id": "A", "arm": "baseline", "pair": "1", "capture": "base.gz"},
+                                    {"id": "B", "arm": "candidate", "pair": "1", "capture": "change.gz"}])
+        for index in (0, 1):
+            with self.subTest(index=index):
+                candidate = copy.deepcopy(baseline)
+                candidate["commit"] = CHANGE
+                candidate["intervals"][index]["frame_us"] = []
+                if index == 0:
+                    candidate["intervals"][1]["first_present"] = 0
+                self.write_capture("change.gz", candidate)
+                self.assertEqual(self.summarize(candidate, (1 - index, 1))["metrics"]["fps"], 100)
+                with self.assertRaisesRegex(ValueError, f"interval {index} has no recorded frames"):
+                    benchmark_compare.compare_benchmark_runs(series, require_matching_context=True)
+
+        baseline["intervals"][1] = benchmark_interval([2000000], start=1, end=3, first=100)
+        metrics = self.summarize(baseline)["metrics"]
+        self.assertEqual(metrics["fps"], 101 / 3)
+        self.assertEqual(metrics["frame_ms"]["max"], 2000)
+
     def test_zero_frame_interval_does_not_claim_a_serialization_mismatch(self):
         result = self.summarize(benchmark_capture([benchmark_interval([])]))
         self.assertTrue(any("no recorded frame intervals" in warning for warning in result["warnings"]))
