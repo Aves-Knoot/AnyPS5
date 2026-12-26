@@ -239,6 +239,31 @@ void TestReifyAndShrink() {
     Check(!wide.buffer && wide.string.impl->length == 2 && !(wide.string.impl->hashAndFlags & 4) && Units(wide.string) == u"\x263a\x263b");
 }
 
+void TestQuotedJSONAfterReify() {
+    auto quoted = Make8("q");
+    auto stream = NewStream();
+    Append8(stream.text, "abc");
+    _ZNK3WTF13StringBuilder11reifyStringEv(&stream.text);
+    auto prefix = stream.text.string;
+    _ZN3WTF13StringBuilder22appendQuotedJSONStringERKNS_6StringE(&stream.text, quoted);
+    Check(Release(stream) == u"abc\"q\"");
+    Check(Units(prefix) == u"abc");
+
+    _ZN3WTF13StringBuilder16appendCharactersEPKDsj(&stream.text, u"\x3a9", 1);
+    _ZNK3WTF13StringBuilder11reifyStringEv(&stream.text);
+    auto widePrefix = stream.text.string;
+    _ZN3WTF13StringBuilder22appendQuotedJSONStringERKNS_6StringE(&stream.text, quoted);
+    Check(Release(stream) == u"\x3a9\"q\"");
+    Check(Units(widePrefix) == u"\x3a9");
+
+    Append8(stream.text, "0123456789abcd");
+    _ZNK3WTF13StringBuilder11reifyStringEv(&stream.text);
+    auto longPrefix = stream.text.string;
+    _ZN3WTF13StringBuilder22appendQuotedJSONStringERKNS_6StringE(&stream.text, quoted);
+    Check(Release(stream) == u"0123456789abcd\"q\"");
+    Check(Units(longPrefix) == u"0123456789abcd");
+}
+
 void TestQuotedJSON() {
     auto builder = NewBuilder();
     auto text = Make8("a\"b\\\n\x01\x7f\xe9/");
@@ -604,6 +629,7 @@ int main() {
     TestReserveCapacity();
     TestReifyAndShrink();
     TestQuotedJSON();
+    TestQuotedJSONAfterReify();
     TestAppendNumber();
     TestTextStreamValues();
     TestTextStreamStrings();

@@ -132,6 +132,7 @@ void APS5_VABI _ZN3WTF13StringBuilder22appendQuotedJSONStringERKNS_6StringE(Stri
         *output++ = '"';
         builder.length = static_cast<std::int32_t>(output - builder.characters16);
     }
+    builder.string = String();
 }
 
 }
