@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import io
 import json
@@ -188,6 +189,35 @@ class IntervalCsvTests(unittest.TestCase):
                     self.assertEqual(strict.returncode, 2, strict.stderr)
                     self.assertEqual(strict.stdout, b"")
                     self.assertIn(f"starts at present {start}; expected present {expected}".encode(), strict.stderr)
+
+    def test_require_complete_validates_periodic_window_span(self):
+        first = interval_line(10.001, 40.001, 20, 5)
+        middle = interval_line(40.001, 70.003, 20, 5)
+        last = interval_line(70.003, 100.004, 20, 5)
+        for index, record in enumerate((first, middle, last)):
+            record["window"]["first_present"] = 600 + index * first["presents"]
+        first["window"]["ms"] = 30001.000
+        middle["window"]["ms"] = 30001.000
+        del last["window"]["ms"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "summary.jsonl"
+            path.write_text("\n".join(map(json.dumps, (first, middle, last))), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(trace_intervals_csv.main([str(path), "--require-complete"]), 0)
+            self.assertEqual(len(list(csv.DictReader(io.StringIO(output.getvalue())))), 3)
+            for ms, records, number in ((120000, [middle], 1), (30000.999, [first, middle, last], 2),
+                                        (30003.001, [middle], 1), (True, [middle], 1), (None, [middle], 1)):
+                with self.subTest(ms=ms):
+                    middle["window"]["ms"] = ms
+                    path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(trace_intervals_csv.main([str(path)]), 0)
+                    with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
+                        with self.assertRaises(SystemExit) as raised:
+                            trace_intervals_csv.main([str(path), "--require-complete"])
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn(f"interval {number} window.ms", error.getvalue())
 
     def test_unusable_input_is_a_cli_error(self):
         with tempfile.TemporaryDirectory() as directory:

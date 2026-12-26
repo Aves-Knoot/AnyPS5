@@ -1,5 +1,6 @@
 import argparse
 import csv
+from decimal import Decimal
 import errno
 import io
 import os
@@ -46,6 +47,7 @@ def main(argv=None):
     parser.add_argument("summary", type=Path)
     parser.add_argument("--require-complete", action="store_true",
                         help="require a nonempty capture with contiguous times and present ranges, unique intervals, "
+                             "matching window durations when reported, "
                              "trace_dropped set to false in every interval and unchanged identity")
     parser.add_argument("--spreadsheet-safe", action="store_true",
                         help="opt-in tab prefix changes text cells; spreadsheet behavior varies and save/reopen not guaranteed")
@@ -75,6 +77,11 @@ def main(argv=None):
                     raise ValueError(f"interval {index} window.first_present must be a non-negative integer")
                 if expected_present is not None and first != expected_present:
                     raise ValueError(f"interval {index} starts at present {first}; expected present {expected_present}")
+                if "ms" in window:
+                    ms = trace_digest.interval_number(window["ms"], f"interval {index} window.ms")
+                    span_ms = (Decimal(str(record["interval_end_s"])) - Decimal(str(record["interval_start_s"]))) * 1000
+                    if abs(Decimal(str(ms)) - span_ms) > Decimal("1.0005"):
+                        raise ValueError(f"interval {index} window.ms is {ms}; interval bounds span {span_ms} ms")
                 expected_present = first + record["presents"]
         text = render(result, args.spreadsheet_safe)
     except (EOFError, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
