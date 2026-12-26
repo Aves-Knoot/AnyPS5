@@ -415,6 +415,23 @@ def _check_input_disk_space(output, manifests):
                          f"need {required} bytes, have {available} bytes")
 
 
+def _check_staged_inputs(report, artifacts):
+    inputs = report.get("inputs")
+    if not isinstance(inputs, dict):
+        raise ValueError("invalid comparison inputs")
+    for name in ("capture", *ARMS):
+        prefix = "capture/" if name == "capture" else f"runtime/{name}/"
+        staged = [{**row, "path": row["path"][len(prefix):]}
+                  for row in artifacts if row["path"].startswith(prefix)]
+        pinned = inputs.get(name)
+        if not isinstance(pinned, list) or any(not isinstance(row, dict) or not isinstance(row.get("path"), str)
+                                               or type(row.get("bytes")) is not int for row in pinned):
+            raise ValueError(f"invalid {name} input manifest")
+        if not staged or sorted(staged, key=lambda row: row["path"]) != sorted(pinned, key=lambda row: row["path"]):
+            report["issues"].append(f"staged {name} files differ from their pinned manifest")
+            report["complete"] = False
+
+
 def run_replay_comparison(recipe, output):
     paths = _comparison_input_paths(recipe)
     output = output.absolute()
@@ -468,7 +485,14 @@ def run_replay_comparison(recipe, output):
         report["issues"] = list(dict.fromkeys(report["issues"]))
         _write_json(output / "comparison.json", report)
         try:
-            report["artifacts"] = evidence.replay_tree_manifest(output, exclude=("report.json", "report.md"))
+            exclude = ("report.json", "report.md")
+            artifacts = evidence.replay_tree_manifest(output, exclude=exclude)
+            if report["complete"]:
+                _check_staged_inputs(report, artifacts)
+                if not report["complete"]:
+                    _write_json(output / "comparison.json", report)
+                    artifacts = evidence.replay_tree_manifest(output, exclude=exclude)
+            report["artifacts"] = artifacts
         except (ValueError, OSError) as error:
             report["issues"].append(f"cannot seal evidence: {error}")
             report["complete"] = False
@@ -549,6 +573,7 @@ def _offline_report(directory):
         unexpected = seen_run_paths - expected_run_paths
         if unexpected:
             raise ValueError("complete comparison has unexpected runs: " + ", ".join(sorted(unexpected)))
+        _check_staged_inputs(original, original["artifacts"])
     _comparison_checks(original)
     return evidence.replay_comparison_report(original)
 

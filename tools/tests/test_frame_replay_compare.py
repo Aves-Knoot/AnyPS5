@@ -382,6 +382,44 @@ class RunnerTests(ReplayFixture):
         offline = runner._offline_report(self.root / "evidence")
         self.assertEqual(offline["observations"]["baseline"]["healthy_trials"], 2)
 
+    def test_final_trial_detects_other_runtime_drift(self):
+        self.recipe["warmups"] = 0
+        for count, last, other in ((1, "candidate", "baseline"), (2, "baseline", "candidate")):
+            with self.subTest(last=last):
+                self.recipe["trials"] = count
+                bundle = self.root / f"bundle-{count}"
+
+                def change_other_runtime(command, directory, *args):
+                    receipt = self.execute(command, directory, *args)
+                    if directory.name == f"trial-{count:02d}-{last}":
+                        (bundle / "runtime" / other / "library.prx").write_bytes(b"changed " + other.encode())
+                    return receipt
+
+                with mock.patch.object(runner, "execute_replay_trial", side_effect=change_other_runtime):
+                    live = runner.run_replay_comparison(self.validate(), bundle)
+                self.assertEqual((self.root / other / "library.prx").read_bytes(), b"library " + other.encode())
+                for report in (live, runner._offline_report(bundle)):
+                    self.assertFalse(report["complete"])
+                    self.assertIn(f"staged {other}", " ".join(report["issues"]))
+                    self.assertEqual(report["paired_observations"]["fps"]["n"], 0)
+
+    def test_saved_staging_matches_pinned_inputs(self):
+        bundle = self.root / "evidence"
+        metadata = self.run_comparison(bundle)
+        for name in ("capture", *runner.ARMS):
+            (self.root / name).rename(self.root / f"original-{name}")
+        self.assertEqual(runner._offline_report(bundle)["paired_observations"]["fps"]["n"], 2)
+
+        comparison = runner._read_json(bundle / "comparison.json")
+        comparison["inputs"]["capture"][0]["sha256"] = "0" * 64
+        runner._write_json(bundle / "comparison.json", comparison)
+        metadata["artifacts"] = runner.evidence.replay_tree_manifest(bundle, exclude=("report.json", "report.md"))
+        runner._write_json(bundle / "report.json", metadata)
+        offline = runner._offline_report(bundle)
+        self.assertFalse(offline["complete"])
+        self.assertIn("staged capture", " ".join(offline["issues"]))
+        self.assertEqual(offline["paired_observations"]["fps"]["n"], 0)
+
     def test_warm_trials_repeat_in_one_process_and_compare_the_later_passes(self):
         self.recipe["warmups"] = 0
         self.recipe["repeat"] = self.passes = 4
@@ -544,6 +582,7 @@ class RunnerTests(ReplayFixture):
         self.assertFalse(report["complete"])
         self.assertTrue(any("disk space" in issue for issue in report["issues"]))
         self.assertEqual(self.commands, [])
+        self.assertEqual(runner._offline_report(self.root / "disk")["issues"], report["issues"])
 
     def test_combined_input_budget_is_checked_before_copying_or_creating_output(self):
         sizes = [sum(path.stat().st_size for path in (self.root / name).iterdir())
