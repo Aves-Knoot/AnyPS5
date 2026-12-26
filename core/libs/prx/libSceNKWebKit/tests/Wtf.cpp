@@ -387,6 +387,9 @@ static void TestTime() {
     Require(parsed > 1700000000000.0);
     Require(isLocal == false);
 
+    Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("1970-01-01T00:00:00.00100000000000Z", isLocal) == 1.0);
+    Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("1970-01-01T00:00:00.00050000000000Z", isLocal) == 0.5);
+    Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("1970-01-01T00:00:00.99950000000000Z", isLocal) == 999.5);
     Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("2020-01-01T00:00:00.5Z", isLocal) == 1577836800500.0);
     Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("2020-01-01T00:00:00.500000000Z", isLocal) == 1577836800500.0);
     Require(_ZN3WTF40parseES5DateFromNullTerminatedCharactersEPKcRb("2020-01-01T00:00:00.5000000000Z", isLocal) == 1577836800500.0);
