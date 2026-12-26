@@ -91,8 +91,12 @@ def fetch_candidates(repo, remote):
 def resolve_base(repo, name):
     candidates = (name,) if name else default_candidates(repo)
     for candidate in candidates:
-        if git(repo, "rev-parse", "--verify", "--quiet", f"{candidate}^0", check=False).returncode == 0:
+        found = git(repo, "rev-parse", "--verify", "--quiet", f"{candidate}^0", check=False)
+        if found.returncode == 0:
             return candidate
+        if found.returncode != 1:
+            detail = found.stderr.strip() or f"exit status {found.returncode}"
+            raise RuntimeError(f"{repo}: git rev-parse failed for {candidate}: {detail}")
     raise RuntimeError(f"{repo}: no base ref found ({name or ', '.join(BASES)}); fetch the upstream remote first")
 
 
