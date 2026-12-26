@@ -875,7 +875,19 @@ def probe(pr, bases=None):
     return files, (exports(diff), source_changed_exports(identity_diff, "+")), existing
 
 
+def added_directories(paths):
+    directories = set()
+    for path in paths:
+        while "/" in path:
+            path = path.rsplit("/", 1)[0]
+            if path in directories:
+                break
+            directories.add(path)
+    return directories
+
+
 def related(branches, executor, use_cache):
+    by_directory = defaultdict(set)
     by_path, by_name, by_key = defaultdict(set), defaultdict(set), defaultdict(set)
     others = {}
     for i, prs in enumerate(branches):
@@ -883,6 +895,8 @@ def related(branches, executor, use_cache):
         scan(mine)
         for path in mine["files"]:
             by_path[path].add(i)
+        for path in added_directories(mine["added"]):
+            by_directory[path].add(i)
         for name in mine["exports"]:
             by_name[name].add(i)
         for key in mine.get("added_exports", {}):
@@ -909,7 +923,9 @@ def related(branches, executor, use_cache):
         files, (names, added), existing = result
         resolved.update(bases)
         matches = set(range(len(branches))) if existing - base_paths else set()
-        for keys, lookup in ((files, by_path), (names, by_name), (added, by_key)):
+        new_paths = files - existing
+        for keys, lookup in ((files, by_path), (new_paths, by_directory), (added_directories(new_paths), by_path),
+                             (names, by_name), (added, by_key)):
             for key in keys:
                 matches.update(lookup.get(key, ()))
         skipped = dict(pr, tree=None, files=set(), added=set(), exports=set(), added_exports={}, removed_exports={})
@@ -971,8 +987,19 @@ def clashes(a, b, path):
     return merged
 
 
+def shared_paths(a, b):
+    paths = a.get("files", set()) & b.get("files", set())
+    for left, right in ((a, b), (b, a)):
+        directories = left.get("directories")
+        if directories is None:
+            directories = added_directories(left["added"])
+        if directories:
+            paths.update(directories & right["added"])
+    return paths
+
+
 def conflicts(a, b):
-    if not (a["tree"] and b["tree"] and a["files"] & b["files"]):
+    if not (a["tree"] and b["tree"] and shared_paths(a, b)):
         return {}
     files = merge(a["tree"], b["tree"])[1]
     return {path: [] if path in a["added"] else clashes(a, b, path) for path in files}
@@ -1006,7 +1033,7 @@ def overlaps(prs, a, b):
         if same_issues := pa.get("fixes", set()) & pb.get("fixes", set()):
             found["issues"] = same_issues
         if not (pa["tree"] and pb["tree"]):
-            uncompared = pa.get("files", set()) & pb.get("files", set())
+            uncompared = shared_paths(pa, pb)
             if uncompared:
                 found["uncompared"] = uncompared
                 path_groups = tuple(paths for paths in (pa.get("base_conflicts"), pb.get("base_conflicts")) if paths)
@@ -1023,12 +1050,14 @@ def overlaps(prs, a, b):
 
 
 def compare_all(prs, pairs, jobs):
+    added = set().union(*(pr.get("added", ()) for pr in prs.values()))
+    prs = {n: dict(pr, directories=added_directories(pr.get("added", ())) & added) for n, pr in prs.items()}
     rows = {n: {} for n in prs}
     with ThreadPoolExecutor(max_workers=jobs) as executor:
         try:
             merging = {}
             for a, b in pairs:
-                if prs[a].get("author") != prs[b].get("author") and prs[a].get("files", set()) & prs[b].get("files", set()):
+                if prs[a].get("author") != prs[b].get("author") and shared_paths(prs[a], prs[b]):
                     merging[a, b] = executor.submit(overlaps, prs, a, b)
                 elif found := overlaps(prs, a, b):
                     rows[a][b] = rows[b][a] = found
