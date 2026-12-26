@@ -275,11 +275,14 @@ def host_is_intel():
 
 
 def relink_args(entry, platform, intel_host=False):
+    relink = entry.get("relink", [])
+    options = {option: index for index, option in relink_option_indices(entry)}
+    end = options.get("--", len(relink))
     args = ["--windows"] if platform == "windows" else []
-    args += entry.get("relink", [])
-    if platform == "macos" and "--macos" not in args:
+    args += relink[:end]
+    if platform == "macos" and "--macos" not in options:
         args.insert(0, "--macos")
-    if not any(flag in args for flag in ("--to-intel", "--to-rosetta", "--to-avx")):
+    if not any(flag in options for flag in ("--to-intel", "--to-rosetta", "--to-avx")):
         if intel_host:
             args.append("--to-intel")
         elif platform == "macos":
@@ -290,7 +293,7 @@ def relink_args(entry, platform, intel_host=False):
         args += [FIXED_BASE_FLAGS[platform], entry["fixed_base"]]
     for executable in entry.get("executables", []):
         args += ["--executable", executable]
-    return args
+    return args + relink[end:]
 
 
 ERROR = re.compile(r"what\(\):|libc\+\+abi(?:\.dylib)?: terminating(?![\w-])|FAIL:|FATAL|not implemented|unhandled exception|DEVICE_LOST|has not reached submission|Failed to load module:|error while loading shared libraries:")
@@ -810,9 +813,9 @@ def package_executables(package, entry):
 def relink_option_indices(entry):
     options = iter(enumerate(entry.get("relink", [])))
     for index, option in options:
+        yield index, option
         if option == "--":
             break
-        yield index, option
         if option in ("--exclude-sce-module", "--module-dir", "--rpath"):
             next(options, None)
 
