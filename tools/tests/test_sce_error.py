@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -87,8 +87,6 @@ class SceErrorScanAndCliTests(unittest.TestCase):
         )
 
     def test_definitions(self):
-        from contextlib import redirect_stderr
-
         path = self.root / "libSceAlpha" / "More.hpp"
         path.write_text("inline constexpr int SCE_KERNEL_ERROR_EAGAIN = SceKernelError(35);\n"
                         "inline constexpr int SCE_KERNEL_ERROR_EWOULDBLOCK = SCE_KERNEL_ERROR_EAGAIN;\n"
@@ -104,8 +102,6 @@ class SceErrorScanAndCliTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_missing_root_error_names_the_root(self):
-        from contextlib import redirect_stderr
-
         regular = self.root / "not-a-directory"
         regular.write_text("x", encoding="utf-8")
         for root in (regular, self.root / "missing"):
@@ -242,6 +238,50 @@ class SceErrorScanAndCliTests(unittest.TestCase):
         self.assertEqual([row["facility"] for row in rows], ["0x0AA", "0x0BB"])
         self.assertEqual(rows[0]["libraries"], ["libSceAlpha"])
         self.assertEqual(rows[0]["unique_codes"], 3)
+
+    def assert_scan_failure(self, path):
+        for options in ([], ["--json"]):
+            with self.subTest(options=options):
+                output = io.StringIO()
+                errors = io.StringIO()
+                with redirect_stdout(output), redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                    sce_error.main(["--root", str(self.root), "--conflicts", *options])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertEqual(output.getvalue(), "")
+                self.assertIn(path.name, errors.getvalue())
+                self.assertIn("access denied", errors.getvalue())
+                self.assertNotIn("Traceback", errors.getvalue())
+
+    def test_conflicts_reject_unreadable_source(self):
+        source = self.root / "libSceAlpha" / "Export.cpp"
+        read_text = Path.read_text
+
+        def read(path, *args, **kwargs):
+            if path == source:
+                raise PermissionError("access denied")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read):
+            self.assert_scan_failure(source)
+
+    def test_conflicts_reject_failed_directory_walk(self):
+        library = self.root / "libSceAlpha"
+        scandir = os.scandir
+
+        def scan(path):
+            if Path(path) == library:
+                raise PermissionError(13, "access denied", str(library))
+            return scandir(path)
+
+        with patch.object(os, "scandir", scan):
+            self.assert_scan_failure(library)
+
+    def test_conflicts_accept_empty_directory(self):
+        root = self.root / "empty"
+        root.mkdir()
+        self.assertEqual(self.run_cli("--root", str(root), "--conflicts"), "No error code conflicts found.\n")
+        report = json.loads(self.run_cli("--root", str(root), "--conflicts", "--json"))
+        self.assertEqual(report, {"name_conflicts": [], "code_conflicts": []})
 
     def test_cli_conflicts_detects_name_and_same_library_code_conflicts(self):
         report = json.loads(self.run_cli("--conflicts", "--json"))

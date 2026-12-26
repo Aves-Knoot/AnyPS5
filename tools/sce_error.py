@@ -143,8 +143,8 @@ def library_for_path(path, prx_root):
 def scan_file(path, prx_root, repo_root):
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    except OSError as error:
+        raise OSError(f"cannot read {path}: {error.strerror or error}") from error
     library = library_for_path(path, prx_root)
     try:
         rel_path = path.relative_to(repo_root).as_posix()
@@ -186,9 +186,11 @@ def scan_definitions(prx_root, repo_root=None):
     root = Path(prx_root)
     base = Path(repo_root) if repo_root is not None else root
     definitions = []
-    if not root.exists():
-        return definitions
-    for dirpath, dirnames, filenames in os.walk(root):
+
+    def onerror(error):
+        raise error
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
         dirnames[:] = sorted(d for d in dirnames if d.lower() not in SKIP_DIRS)
         for filename in sorted(filenames):
             if not filename.endswith(SOURCE_EXTENSIONS):
@@ -419,11 +421,15 @@ def main(argv=None):
         except ValueError as error:
             parser.error(str(error))
 
-    if not args.root.is_dir():
-        parser.error(f"scan root must be an existing directory: {args.root}")
-    repo_root = ROOT if args.root.resolve() == PRX_DIR.resolve() else args.root
+    try:
+        if not args.root.is_dir():
+            parser.error(f"scan root must be an existing directory: {args.root}")
+        repo_root = ROOT if args.root.resolve() == PRX_DIR.resolve() else args.root
+        definitions = scan_definitions(args.root, repo_root)
+    except OSError as error:
+        parser.error(f"incomplete error code scan: {error}")
     definitions = filter_definitions(
-        scan_definitions(args.root, repo_root),
+        definitions,
         library=args.library,
         facility=facility_filter,
     )
