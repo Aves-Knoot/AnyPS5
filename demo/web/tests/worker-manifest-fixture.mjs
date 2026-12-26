@@ -59,8 +59,9 @@ const workerProgress = await load(valid("linux"), { Archive: class {
     report({ phase: translate("en", "inspectingFiles"), phaseKey: "inspectingFiles", input: "main.elf", completed: 1, total: 2 });
     return {};
   }
+  async conversionInput() { return { outputName: "app.elf" }; }
   async close() {}
-} });
+}, native: { Convert() { return { ok: false, error: "Conversion failed" }; } } });
 await workerProgress.self.onmessage({ data: { type: "inspect", locale: "en", inputs: [{ name: "game.zip" }] } });
 const event = workerProgress.progress.find(item => item.type === "progress");
 assert.equal(event.phaseKey, "inspectingFiles");
@@ -69,6 +70,12 @@ assert.equal(event.appName, "game.zip");
 assert.equal(event.completed, 1);
 await workerProgress.self.onmessage({ data: { type: "convert", locale: "en", target: "linux", mode: "memory" } });
 assert(workerProgress.progress.some(item => item.type === "progress" && item.phaseKey === "phaseLoadingConverter"));
+const downloaded = workerProgress.progress.findIndex(item => item.type === "libraries");
+assert.ok(downloaded >= 0 && downloaded < workerProgress.progress.findIndex(item => item.phaseKey === "phaseLoadingConverter"));
+assert.equal(workerProgress.progress[downloaded].release, "v1.2.3");
+assert.equal(workerProgress.progress[downloaded].revision, null);
+assert.equal(workerProgress.progress.at(-1).type, "error");
+assert.match(workerProgress.progress.at(-1).message, /Conversion failed/u);
 const invalidArchiveName = "very-long-selected-input-component-component-component.zip";
 const invalidArchive = { name: invalidArchiveName, file: { invalid: true } };
 for (const inputs of [[invalidArchive], [{ name: "good.zip", file: {} }, invalidArchive]]) {
@@ -108,6 +115,9 @@ for (const [revision, expectedRevision, target, toIntel] of [
   });
   await conversion.self.onmessage({ data: { type: "inspect", inputs: [{ name: "private source.zip" }] } });
   await conversion.self.onmessage({ data: { type: "convert", target, toIntel, mode: "memory" } });
+  const libraries = conversion.progress.find(item => item.type === "libraries");
+  assert.equal(libraries.release, release.tag);
+  assert.equal(libraries.revision, expectedRevision);
   const complete = conversion.progress.find(item => item.type === "complete");
   assert.ok(complete, JSON.stringify(conversion.progress));
   assert.equal(complete.release, release.tag);

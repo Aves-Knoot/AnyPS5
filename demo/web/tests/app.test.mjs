@@ -1799,6 +1799,40 @@ test("changing input does not let its old release request end the new inspection
   assert.equal(get("convert").disabled, false);
 });
 
+for (const failure of ["conversion", "write", "close"]) {
+  test(`a ${failure} failure identifies the libraries used by this conversion`, async t => {
+    const sink = {
+      async write() { throw new Error("Cannot write ZIP"); },
+      async close() { throw new Error("Cannot close ZIP"); },
+      async abort() {}
+    };
+    const { get, workers } = await setup(t, `release-${failure}`, {
+      showSaveFilePicker: async () => ({ createWritable: async () => sink })
+    });
+    const current = await selected(get, workers, "app.zip");
+    await get("convert").onclick();
+    const revision = failure === "write" ? null : "a".repeat(40);
+    if (failure === "close") {
+      await current.onmessage({ data: {
+        type: "complete", mode: "zip", outputName: "app.elf", size: 1, apps: 1, release: "v2-test", revision
+      } });
+    } else {
+      await current.onmessage({ data: { type: "libraries", release: "v2-test", revision } });
+      await current.onmessage({ data: failure === "write"
+        ? { type: "write", bytes: new Uint8Array([1]) }
+        : { type: "error", message: "Conversion failed" } });
+    }
+    const report = get("error").children[1].children[1].textContent;
+    const libraries = report.split("\n").find(line => line.startsWith("Libraries:"));
+    assert.equal(libraries, revision ? `Libraries: v2-test (${revision})` : "Libraries: v2-test");
+
+    const next = await selected(get, workers, "next.zip");
+    await get("convert").onclick();
+    await next.onmessage({ data: { type: "error", message: "Download failed" } });
+    assert.match(get("error").children[1].children[1].textContent, /^Libraries: v1-test$/mu);
+  });
+}
+
 test("a new input error does not inherit logs, phase or filename from a previous job", async t => {
   const { get, workers } = await setup(t, "no-stale-failure-context");
   const first = await selected(get, workers, "secret-game.zip");

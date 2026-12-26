@@ -173,6 +173,8 @@ self.onmessage = async ({ data }) => {
         if (selectedBytes > CONVERSION_LIMIT) throw new Error(translate(locale, "selectedTooLarge", { target: data.target }));
       }
       const libraries = await downloadLibraries(data.target, locale);
+      const version = { release: libraries.release.tag, revision: libraries.revision };
+      self.postMessage({ type: "libraries", ...version });
       if (data.mode === "memory") {
         data.memoryBytes = batchMemoryEstimate(summaries, data.target, libraries.expandedBytes, locale);
         if (data.memoryBytes > MEMORY_LIMIT) throw new Error(translate(locale, "memoryBudgetExceeded"));
@@ -223,7 +225,7 @@ self.onmessage = async ({ data }) => {
         if (writer) await writer.close();
         await destination.close();
       }
-      self.postMessage({ type: "complete", mode: data.mode, blob: data.mode === "memory" ? new Blob(chunks, { type: "application/zip" }) : null, outputName, size, release: libraries.release.tag, revision: libraries.revision, apps: inputs.length });
+      self.postMessage({ type: "complete", mode: data.mode, blob: data.mode === "memory" ? new Blob(chunks, { type: "application/zip" }) : null, outputName, size, ...version, apps: inputs.length });
       inputs = [];
       summaries = [];
     } else throw new Error(translate(locale, "unknownWorkerRequest"));
