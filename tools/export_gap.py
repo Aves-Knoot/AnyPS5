@@ -317,7 +317,7 @@ def strip_disambig(name):
     return name
 
 
-def source_texts(module_dir):
+def source_texts(module_dir, out=None):
     paths = []
     for root, dirs, files in os.walk(module_dir):
         dirs[:] = [name for name in dirs if name.lower() not in _TEST_DIRS]
@@ -330,6 +330,8 @@ def source_texts(module_dir):
     paths.sort()
     texts = []
     for path in paths:
+        if out is not None and same_file(out, path):
+            raise GapError(f"output {out!r} would overwrite input {path!r}")
         try:
             texts.append((path, path.read_text(encoding="utf-8-sig", errors="replace")))
         except OSError as error:
@@ -452,7 +454,7 @@ def collect_source_exports(texts):
     return provided
 
 
-def _collect_provided_from_texts(module_dir, texts):
+def _collect_provided_from_texts(module_dir, texts, out=None):
     provided = collect_source_exports(texts)
     owners = progress.shared_source_owners(module_dir)
     if owners:
@@ -464,7 +466,7 @@ def _collect_provided_from_texts(module_dir, texts):
             for match in VABI.finditer(_mask_fast(joined, _NON_CODE_TRIGGER)):
                 record_provided(declared, match.group(1))
         for owner in owners:
-            shared = collect_source_exports(source_texts(module_dir.parent / owner))
+            shared = collect_source_exports(source_texts(module_dir.parent / owner, out))
             for nid in declared.keys() & shared.keys():
                 provided.setdefault(nid, f"from {owner}: {shared[nid]}")
     return provided
@@ -649,27 +651,34 @@ def main(argv=None):
                 raise GapError(f"{module}: invalid module name")
             if not (PRX / module).is_dir():
                 raise GapError(f"{PRX / module}: no such library")
+        db_path = Path(args.db) if args.db else nid_names.DEFAULT_CACHE
         if args.out is not None:
-            sources = [args.nids, args.elf, args.db]
+            sources = [args.nids, args.elf, db_path]
+            for module in modules:
+                cmake = PRX / module / "CMakeLists.txt"
+                if cmake.is_file():
+                    sources.append(cmake)
             if args.export_table is not None:
                 sources.extend(Path(args.export_table) / (module + ".c") for module in modules)
             for source in filter(None, sources):
                 if same_file(args.out, source):
                     raise GapError(f"output {args.out!r} would overwrite input {source!r}")
         try:
-            db = nid_names.load_db(Path(args.db) if args.db else nid_names.DEFAULT_CACHE)
+            db = nid_names.load_db(db_path)
         except (OSError, UnicodeError) as error:
-            raise GapError(f"{args.db or nid_names.DEFAULT_CACHE}: cannot read NID database: {error}") from error
+            raise GapError(f"{db_path}: cannot read NID database: {error}") from error
         except ValueError as error:
             raise GapError(str(error)) from error
+        if args.out is not None and same_file(args.out, db_path):
+            raise GapError(f"output {args.out!r} would overwrite input {db_path!r}")
         console = load_console_nids(modules, args.export_table, args.nids, args.elf)
         report = []
         missing_nids = []
         seen = set()
         for module in modules:
             module_dir = PRX / module
-            texts = source_texts(module_dir)
-            provided = _collect_provided_from_texts(module_dir, texts)
+            texts = source_texts(module_dir, args.out)
+            provided = _collect_provided_from_texts(module_dir, texts, args.out)
             missing, _, _, lines = report_module(module, console[module], provided, db)
             missing_names = {nid: name for nid, name in missing}
             calls = _find_self_calls_in_texts(texts, missing_names)

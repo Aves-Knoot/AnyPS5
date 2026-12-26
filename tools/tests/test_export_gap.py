@@ -852,6 +852,57 @@ class ExportGapTests(unittest.TestCase):
             self.assertIn("FAIL:", error)
             self.assertIn("would overwrite input", error)
 
+    def test_out_preserves_implicit_database_and_module_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, prx, tables = tree(directory)
+            library = write_module(prx, MODULE, {
+                "CMakeLists.txt": "include(${CMAKE_CURRENT_SOURCE_DIR}/../libExample.native/Shared.cmake)\n",
+                "Api.hpp": "int APS5_VABI Present(void);\n",
+            })
+            owner = write_module(prx, "libExample.native", {
+                "Export.cpp": "int APS5_VABI Present(void) { return 0; }\n",
+            })
+            present, missing = nid_of("Present"), nid_of("Missing")
+            write_table(tables, MODULE, [present, missing])
+            db = write_db(directory, [(present, "Present"), (missing, "Missing")])
+            args = ["--module", MODULE, "--export-table", str(tables), "--out"]
+            out = Path(directory) / "missing.txt"
+            shared = owner / "Export.cpp"
+            with patch.object(nid_names, "DEFAULT_CACHE", db):
+                code, _ = run_tool(root, prx, args + [str(out)])
+                self.assertEqual(code, 0)
+                self.assertEqual(out.read_bytes(), (missing + "\n").encode())
+                alias = Path(directory) / "alias.txt"
+                for target in (library / "Api.hpp", alias, shared, library / "CMakeLists.txt", db):
+                    with self.subTest(target=target):
+                        if target == alias:
+                            try:
+                                os.link(shared, alias)
+                            except (OSError, NotImplementedError):
+                                self.skipTest("hard links unavailable")
+                        before = target.read_bytes()
+                        code, _, error = run_tool_with_stderr(root, prx, args + [str(target)])
+                        self.assertEqual(code, 2)
+                        self.assertIn("would overwrite input", error)
+                        self.assertEqual(target.read_bytes(), before)
+
+            with self.subTest(cache="first download"):
+                cache = Path(directory) / "aerolib.csv"
+                target = Path(directory) / "AEROLIB.CSV"
+                database = db.read_bytes()
+                response = io.BytesIO(database)
+                response.headers = {}
+                with patch.object(nid_names, "DEFAULT_CACHE", cache), patch("urllib.request.urlopen", return_value=response):
+                    code, _, error = run_tool_with_stderr(root, prx, args + [str(target)])
+                if cache == target or target.samefile(cache):
+                    self.assertEqual(code, 2)
+                    self.assertIn("would overwrite input", error)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertEqual(target.read_bytes(), (missing + "\n").encode())
+                if cache != target:
+                    self.assertEqual(cache.read_bytes(), database)
+
     def test_out_refuses_to_overwrite_export_table(self):
         first = nid_names.compute_nid("sceExampleAlpha")
         with tempfile.TemporaryDirectory() as directory:
