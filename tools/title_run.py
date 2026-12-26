@@ -249,6 +249,12 @@ def load_titles(path):
             items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
             if not all(isinstance(item, str) for item in items):
                 raise ValueError(f"{path}: {title_id}: {key} must hold strings")
+            if key == "env":
+                for name, setting in value.items():
+                    if not name or "=" in name or "\x00" in name:
+                        raise ValueError(f"{path}: {title_id}: env names must be nonempty and contain neither '=' nor NUL")
+                    if "\x00" in setting:
+                        raise ValueError(f"{path}: {title_id}: env values must not contain NUL")
     return titles
 
 
