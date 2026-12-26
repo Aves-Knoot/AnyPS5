@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -132,6 +133,26 @@ class FoldTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = debt_fold.main(["--root", str(self.root), *args])
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_fold_refuses_aliases_of_one_debt_file(self):
+        debt = self.root / DEBT
+        alias = debt.with_name("libsceexample.md")
+        if not alias.exists():
+            os.link(debt, alias)
+        self.assertTrue(alias.samefile(debt))
+        self.fragment("a", "# libSceExample\n\n## add Silent stubs\n\n- First\n")
+        self.fragment("b", "# libsceexample\n\n## add Silent stubs\n\n- Second\n")
+        changes = self.root / "docs/dev/debt/changes"
+        originals = {path: path.read_bytes() for path in (debt, changes / "a.md", changes / "b.md")}
+        for args in (("--check",), ()):
+            with self.subTest(args=args):
+                code, output, error = self.run_fold(*args)
+                self.assertEqual(code, 1)
+                self.assertEqual(output, "")
+                self.assertIn("changes/b.md:3:", error)
+                self.assertIn("libSceExample and libsceexample refer to the same debt file", error)
+                for path, original in originals.items():
+                    self.assertEqual(path.read_bytes(), original)
 
     def test_two_fragments_add_to_one_section(self):
         self.fragment("a", f"# libSceExample\n\n## add Silent stubs\n\n- [sceExampleD]({LINK}) (libSceExample) - returns 0\n")
@@ -539,7 +560,6 @@ class FoldTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     def test_show_into_a_closed_pipe_exits_cleanly_without_traceback(self):
-        import os
         import subprocess
         # A temporary root, so pending fragments in the real checkout cannot change the exit code.
         with tempfile.TemporaryDirectory() as directory:
