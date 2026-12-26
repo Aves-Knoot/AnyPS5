@@ -306,6 +306,21 @@ class AbSplitTests(unittest.TestCase):
         self.assertEqual(busy["noise"], {"mean": 25.0, "se": None, "sd": None, "n": 1})
         self.assertAlmostEqual(rows["syncwait GPU ms/report"]["noise"]["mean"], 60.0 - 42.0)
 
+    def test_incomplete_gpu_class_does_not_reverse_phase_change(self):
+        lines = log()
+        report = gputime(480.0, 60.0, 9.0)
+        prefix = lines[:lines.index(report + "\n") + 1]
+        for last, count in ((report, 2), (report.split(" 2.0MiB")[0], 1),
+                            (report.split(" 0.0MiB")[0], 1), (report[:-1], 1)):
+            with self.subTest(last=last):
+                result = ab_split.split(prefix + [last], [], ["staging-in", "present-blit"])
+                self.assertEqual(result["phases"][1]["clean_reports"]["gputime"], count)
+                rows = {row["metric"]: row for row in result["metrics"]}
+                self.assertAlmostEqual(rows["staging-in ms/present"]["change_pct"], 12.5)
+                self.assertAlmostEqual(rows["present-blit ms/present"]["b"], 0.1)
+        empty = report.split(" staging-in")[0]
+        self.assertEqual(ab_split.parse_report("gputime", empty)["classes"], {})
+
     def test_classes_are_read_without_their_per_present_figures(self):
         row = ab_split.parse_report("gputime", gputime(400.0, 40.0, 8.0))
         self.assertEqual(row["classes"], {"staging-in": 8.0, "present-blit": 4.0})
