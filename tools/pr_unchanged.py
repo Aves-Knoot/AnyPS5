@@ -224,7 +224,7 @@ def main(argv=None):
                     write_stdout(f"would comment on #{pr['number']}\n")
                 else:
                     body = comment(pr["base"]) if args.base == "main" else comment(pr["base"], args.base)
-                    pr_labels.gh("api", "-X", "POST", f"repos/{repo}/issues/{pr['number']}/comments", "-f", f"body={body}")
+                    pr_labels.gh("api", "-X", "POST", f"repos/{repo}/issues/{pr['number']}/comments", "-f", f"body={body}", attempts=1)
                     write_stdout(f"commented on #{pr['number']}\n")
                     time.sleep(WRITE_PAUSE)
         except subprocess.CalledProcessError as error:

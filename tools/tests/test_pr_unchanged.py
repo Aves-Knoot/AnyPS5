@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -37,7 +38,7 @@ class Api:
         self.comments = comments
         self.calls = []
 
-    def __call__(self, *args):
+    def __call__(self, *args, attempts=3):
         if args[:2] == ("api", "graphql"):
             query = args[3]
             if "pullRequests" in query:
@@ -183,11 +184,35 @@ class MainTests(unittest.TestCase):
         self.assertEqual(api.calls, [])
         self.assertIn("would comment on #7", out)
 
+    def test_uncertain_comment_delivery_waits_for_the_next_marker_check(self):
+        for delivered in (True, False):
+            with self.subTest(delivered=delivered):
+                nodes = [node(labels=[pr_unchanged.LABEL])]
+                api = Api(nodes)
+                api.pages.append(page(nodes))
+
+                def run(cmd, **kwargs):
+                    output = api(*cmd[1:])
+                    if cmd[1:4] == ["api", "-X", "POST"] and len(api.calls) == 1:
+                        api.comments = int(delivered)
+                        return subprocess.CompletedProcess(cmd, 1, "", "unexpected EOF")
+                    return subprocess.CompletedProcess(cmd, 0, output, "")
+
+                with patch.object(subprocess, "run", run):
+                    code, _, err = self.run_main(pr_unchanged.pr_labels.gh)
+                    self.assertEqual(len(api.calls), 1)
+                    self.assertIn(pr_unchanged.MARKER, api.calls[0][-1])
+                    self.assertIn("#7", code)
+                    self.assertIn("unexpected EOF", err)
+                    code, _, _ = self.run_main(pr_unchanged.pr_labels.gh)
+                    self.assertEqual(code, 0)
+                    self.assertEqual(len(api.calls), 1 if delivered else 2)
+
     def test_a_failed_comment_is_retried_on_the_next_run(self):
         api = Api([node()])
         real = api.__call__
 
-        def failing(*args):
+        def failing(*args, attempts=3):
             if args[:3] == ("api", "-X", "POST"):
                 raise pr_unchanged.subprocess.CalledProcessError(1, "gh", stderr="HTTP 502")
             return real(*args)
@@ -214,7 +239,7 @@ class MainTests(unittest.TestCase):
         api = Api([node(number=7), node(number=8), node(number=9)])
         real = api.__call__
 
-        def flaky(*args):
+        def flaky(*args, attempts=3):
             if args[:2] == ("api", "--paginate") and args[2] == "repos/o/r/issues/7/comments":
                 raise pr_unchanged.subprocess.CalledProcessError(1, "gh", stderr="HTTP 502\n")
             if args[:2] == ("api", "--paginate") and args[2] == "repos/o/r/issues/8/comments":
@@ -282,7 +307,7 @@ class MainTests(unittest.TestCase):
         api = Api([node(base=anykyty_head)])
         api.pages = [page([node(base=anykyty_head)], head=anykyty_head)]
 
-        def capture(*args):
+        def capture(*args, attempts=3):
             if args[:2] == ("api", "graphql") and "pullRequests" in args[3]:
                 seen.append(args)
             return api(*args)
@@ -303,7 +328,7 @@ class MainTests(unittest.TestCase):
             data["data"]["repository"]["ref"]["target"]["oid"] = OLD
         queries = []
 
-        def fake(*args):
+        def fake(*args, attempts=3):
             if args[:2] == ("api", "graphql"):
                 queries.append(next((part for part in args if part.startswith("after=")), None))
             elif args[:2] == ("pr", "edit") or args[:3] == ("api", "-X", "POST"):
