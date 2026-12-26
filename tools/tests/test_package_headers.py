@@ -145,6 +145,24 @@ class PackageHeadersFilteringTests(unittest.TestCase):
             self.assertNotIn("include/anyps5/prx/libSample/MissingBlockComment.hpp", archive.namelist())
             self.assertNotIn("include/anyps5/prx/libSample/MissingRaw.hpp", archive.namelist())
 
+    def test_public_includes_with_preprocessor_whitespace(self):
+        for directive in (
+            b'#/* one\n two */include "Api.hpp"\n',
+            b'#include /* one\n two */ "Api.hpp"\n',
+            b'\f#include "Api.hpp"\n',
+            b'\v%:\finclude <prx/libSample/Api.hpp>\n',
+        ):
+            with self.subTest(directive=directive):
+                self.umbrella.write_bytes(directive)
+                self.assertEqual(set(package_headers.public_headers(self.root)), {self.umbrella.resolve(), self.api.resolve()})
+
+        self.umbrella.write_bytes(
+            b'#define S(include) /* one\n two */ #include "Missing.hpp"\n'
+            b'#define T(include) R"(\n#include "Missing.hpp"\n)" #include "Missing.hpp"\n'
+            b'#\ninclude "Missing.hpp"\n'
+        )
+        self.assertEqual(package_headers.public_headers(self.root), [self.umbrella.resolve()])
+
     def test_forbidden_include_paths_raise_runtime_error(self):
         for bad_include in ('"3rdparty/foo.hpp"', '"sub\\\\bad.hpp"', '"/abs/path.hpp"', '":bad.hpp"'):
             with self.subTest(include=bad_include):

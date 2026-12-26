@@ -34,7 +34,7 @@ _CHAR_BODY = re.compile(r"'(?:\\[\s\S]|[^'\\])*'")
 _CODE_TOKEN = re.compile(r"(?:[0-9]|\.[0-9])[A-Za-z0-9_.']*|[A-Za-z_][A-Za-z0-9_]*|\S")
 _PRE_TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.'")
 _RAW_PREFIXES = frozenset(("R", "u8R", "uR", "UR", "LR"))
-_INCLUDE_DIRECTIVE = re.compile(r"^[ \t]*(?:#|%:)[ \t]*(include(?:_next)?)\b([^\n]*)", re.M)
+_INCLUDE_DIRECTIVE = re.compile(r"^[ \t\f\v]*(?:#|%:)[ \t\f\v]*(include(?:_next)?)\b([^\n]*)", re.M)
 _INCLUDE_TARGET = re.compile(r'\s*(?:"([^"\n]+)"|<([^>\n]+)>)\s*')
 
 
@@ -65,7 +65,7 @@ def _blank_span(text, start, end):
     return "\n".join(" " * len(line) for line in span.split("\n"))
 
 
-def _strip_comments_and_raw(text):
+def _strip_comments_and_raw(text, *, for_directives=False):
     out = []
     pos = 0
     cursor = 0
@@ -96,7 +96,7 @@ def _strip_comments_and_raw(text):
                 continue
             end = close + 2
             out.append(text[pos:index])
-            out.append(_blank_span(text, index, end))
+            out.append(" " if for_directives else _blank_span(text, index, end))
             pos = cursor = floor = end
         elif token == '"':
             tok_start, tok_text, tok_end = _token_before(text, index, floor)
@@ -108,7 +108,7 @@ def _strip_comments_and_raw(text):
                 if raw_match is not None:
                     end = raw_match.end()
                     out.append(text[pos:tok_start])
-                    out.append(_blank_span(text, tok_start, end))
+                    out.append('""' if for_directives else _blank_span(text, tok_start, end))
                     pos = cursor = floor = end
                     continue
             str_match = _STRING_BODY.match(text, index)
@@ -184,7 +184,7 @@ def public_headers(root):
             text = text.replace("\\\r\n", "")
         if "#" not in text and "%:" not in text:
             continue
-        text = _strip_comments_and_raw(text)
+        text = _strip_comments_and_raw(text, for_directives=True)
         for keyword, line in _INCLUDE_DIRECTIVE.findall(text):
             if keyword == "include_next":
                 raise RuntimeError(f"Unsupported include_next in {header}: {line.strip()}")
