@@ -71,6 +71,9 @@ EXPORT = re.compile(r"\bAPS5_EXPORT\s*\(\s*LITERAL\s*,\s*(\w+)\s*\)")
 ASM_DEFINITION = re.compile(rf'\b(?:{"|".join(sorted(tokenizer.ASM_FUNCTION_MACROS))})\s*\(\s*"(\w+)"\s*\)')
 STUB = "NotImplemented_nid_no_patch"
 CALL = re.compile(r"\b(\w+)\s*\(")
+CALL_CANDIDATE = re.compile(r"\b(\w+)\s*[(<]")
+TEMPLATE_DELIMITER = re.compile(r"[^\w\s:,*&.]")
+TEMPLATE_END = re.compile(r">\s*\(")
 KEYWORDS = r"return|else|do|throw|co_return|co_await|co_yield|and|or|not|xor|bitand|bitor|compl"
 _KEYWORDS_SET = frozenset(KEYWORDS.split("|"))
 QUALIFIED = re.compile(rf"(?:\.|->|(?:\b(?!(?:{KEYWORDS})\b)\w+|>)\s*::)\s*$")
@@ -701,6 +704,46 @@ def _is_qualified(body, pos):
     return False
 
 
+def template_call_opening(definition, call):
+    body = definition.body
+    opening = call.end() - 1
+    name = call.group(1)
+    prefix = body[:call.start()].rstrip()
+    if re.search(r"(?:\.|->|::)\s*template$", prefix):
+        return None
+    if not prefix.endswith("::") and (name in prefix or name in definition.signature):
+        scopes = [definition.signature]
+        for part in re.split(r"([{}])", prefix):
+            if part == "{":
+                scopes.append("")
+            elif part == "}":
+                scopes.pop()
+            else:
+                scopes[-1] += part
+        for scope in scopes:
+            for declaration in DECLARATION.finditer(scope):
+                if declaration.group(1) in STATEMENT_WORDS:
+                    continue
+                if declaration.group(4) == name:
+                    return None
+                tail = scope[declaration.end():].partition(";")[0]
+                if "," in tail and any(re.match(rf"\s*[*&]*\s*{name}\s*(?:=|$)", item)
+                                       for item in split_arguments(tail)[1:]):
+                    return None
+    depth = 1
+    for delimiter in TEMPLATE_DELIMITER.finditer(body, opening + 1):
+        if delimiter.group() == "<":
+            depth += 1
+        elif delimiter.group() == ">":
+            depth -= 1
+            if not depth:
+                end = TEMPLATE_END.match(body, delimiter.start())
+                return end.end() - 1 if end else None
+        else:
+            return None
+    return None
+
+
 def reaching_definitions(texts, headers, asm_names):
     exports, files = {}, []
     has_stub = False
@@ -730,19 +773,29 @@ def reaching_definitions(texts, headers, asm_names):
             body = definition.body
             if "(" in body:
                 entries = []
-                for call in CALL.finditer(body):
+                for call in CALL_CANDIDATE.finditer(body):
                     name = call.group(1)
                     if name not in known:
                         continue
-                    if not definition.follow_qualified and _is_qualified(body, call.start()):
+                    opening = call.end() - 1
+                    explicit = body[opening] == "<"
+                    if (explicit or not definition.follow_qualified) and _is_qualified(body, call.start()):
                         continue
+                    targets = helpers.get(name, [])
+                    if explicit:
+                        targets = [target for target in targets
+                                   if TEMPLATE_CLAUSE.search(target.signature) or target.templates]
+                        if not targets:
+                            continue
+                        opening = template_call_opening(definition, call)
+                        if opening is None:
+                            continue
                     if name == STUB:
                         entries = None
                         direct_stub.add(id(definition))
                         break
-                    targets = helpers.get(name, [])
-                    export_targets = exports.get(name, []) if name not in asm_names else []
-                    entries.append((call.end() - 1, targets, export_targets))
+                    export_targets = [] if explicit or name in asm_names else exports.get(name, [])
+                    entries.append((opening, targets, export_targets))
                 if entries is None:
                     definition.calls.append(None)
                 elif entries:
