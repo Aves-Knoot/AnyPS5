@@ -661,6 +661,43 @@ class FrameReplaySweepTests(unittest.TestCase):
         self.assertEqual(explicit.returncode, 0, explicit.stderr)
         self.assertEqual(explicit.stdout, result.stdout)
 
+    def test_warm_gpu_change_flags_unequal_batch_coverage(self):
+        candidate = warm_native()
+        for entry in candidate["passes"][1:]:
+            entry["timed_batches"] = 1
+            entry["gpu_busy_ms"] /= 8
+        different = self.bundle("different", repeat=4, baseline_native=warm_native(), candidate_native=candidate)
+        result = sweep._offline_report(different)
+        gpu = result["pairs"][0]["metrics"]["warm_gpu_ms_per_frame"]
+        self.assertEqual((gpu["baseline"], gpu["candidate"]), (10, 1.25))
+        self.assertIsNone(gpu["change"])
+        self.assertIsNone(gpu["change_pct"])
+        self.assertEqual(result["paired_observations"]["warm_gpu_ms_per_frame"]["n"], 0)
+        self.assertEqual(result["paired_observations"]["warm_ms_per_frame"]["n"], 1)
+        self.assertIn("baseline [8, 8, 8], candidate [1, 1, 1]", report.replay_comparison_report(result, markdown=True))
+
+        cold = warm_native()
+        cold["passes"][0]["timed_batches"] = 1
+        same = self.bundle("same", repeat=4, baseline_native=warm_native(), candidate_native=cold)
+        output = self.sweep(("Different", different), ("Same", same))
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertIn("complete | +0% (1 pair) | unavailable (0 pairs) |", output.stdout)
+        self.assertIn("complete | +0% (1 pair) | +0% (1 pair) |", output.stdout)
+
+        for count, expected in ((0, 0), (8, 1), (None, 0), ((1 << 64) - 1, 1), (1 << 64, 0)):
+            with self.subTest(count=count):
+                native = warm_native()
+                entry = native["passes"][2]
+                entry["gpu_busy_ms"] = 0
+                if count is None:
+                    del entry["timed_batches"]
+                else:
+                    entry["timed_batches"] = count
+                bundle = self.bundle(f"count-{count}", repeat=4, baseline_native=native, candidate_native=native)
+                paired = sweep._offline_report(bundle)["paired_observations"]
+                self.assertEqual(paired["warm_gpu_ms_per_frame"]["n"], expected)
+                self.assertEqual(paired["warm_ms_per_frame"]["n"], 1)
+
     def test_renders_warm_paired_deltas_when_repeat_exceeds_one(self):
         def scaled_warm(ms_scale, gpu_scale):
             native = warm_native()
