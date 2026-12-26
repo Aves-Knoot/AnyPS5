@@ -59,7 +59,7 @@ class CapacityRetry {
 public:
     DecodeResult Decode(Decoder& decoder, const std::uint8_t* au, std::size_t auSize, std::vector<std::uint8_t>& pcm, std::size_t pcmSize);
     void Clear();
-    void ClearUnlessRetried(const std::uint8_t* au, std::size_t auSize);
+    void ClearUnlessRetried(const Decoder& decoder, const std::uint8_t* au, std::size_t auSize);
 
 private:
     std::vector<std::uint8_t> pendingAu;

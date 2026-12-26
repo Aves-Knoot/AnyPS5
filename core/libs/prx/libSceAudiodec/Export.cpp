@@ -396,7 +396,7 @@ int32_t APS5_VABI sceAudiodecDecode(int32_t handle, AudiodecCtrl* ctrl) {
         if (!writableGuest(pcmItem.p_pcm_addr, std::min<std::size_t>(pcmItem.ui_pcm_size, instance->maxFramePcmBytes))) return ERROR_INVALID_PCM_POINTER;
     }
 
-    instance->retry.ClearUnlessRetried(auData.data(), auData.size());
+    instance->retry.ClearUnlessRetried(*instance->decoder, auData.data(), auData.size());
     const Audiodec::DecodeResult decoded = instance->codecType == TYPE_AT9
         ? instance->decoder->Decode(auData.data(), auData.size(), pcmData, pcmItem.ui_pcm_size)
         : instance->retry.Decode(*instance->decoder, auData.data(), auData.size(), pcmData, pcmItem.ui_pcm_size);

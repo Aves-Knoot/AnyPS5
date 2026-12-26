@@ -542,7 +542,13 @@ void CapacityRetry::Clear() {
     pendingPcm.clear();
 }
 
-void CapacityRetry::ClearUnlessRetried(const std::uint8_t* au, std::size_t auSize) {
-    if (auSize < pendingAu.size() || !std::equal(pendingAu.begin(), pendingAu.end(), au)) Clear();
+void CapacityRetry::ClearUnlessRetried(const Decoder& decoder, const std::uint8_t* au, std::size_t auSize) {
+    if (auSize < pendingAu.size()) {
+        const auto frameBytes = decoder.InputBytes(au, auSize, std::numeric_limits<std::size_t>::max());
+        if (frameBytes == pendingAu.size() && std::equal(au, au + auSize, pendingAu.begin())) return;
+        Clear();
+        return;
+    }
+    if (!std::equal(pendingAu.begin(), pendingAu.end(), au)) Clear();
 }
 }
