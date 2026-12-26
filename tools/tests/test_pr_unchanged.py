@@ -16,11 +16,12 @@ OLD = "o" * 40
 
 
 def node(number=7, base=MAIN, same=True, labels=(), merge=True):
-    data = {"number": number, "labels": {"nodes": [{"name": name} for name in labels]}, "potentialMergeCommit": None}
+    data = {"number": number, "headRefOid": "h" * 40,
+            "labels": {"nodes": [{"name": name} for name in labels]}, "potentialMergeCommit": None}
     if merge:
         data["potentialMergeCommit"] = {"tree": {"oid": "t1"},
                                         "parents": {"nodes": [{"oid": base, "tree": {"oid": "t1" if same else "t2"}},
-                                                              {"oid": "h" * 40, "tree": {"oid": "t3"}}]}}
+                                                              {"oid": data["headRefOid"], "tree": {"oid": "t3"}}]}}
     return data
 
 
@@ -65,6 +66,11 @@ class Api:
 class CandidateTests(unittest.TestCase):
     def test_a_test_merge_equal_to_its_base_is_a_candidate(self):
         self.assertEqual(pr_unchanged.candidate(node())["base"], MAIN)
+
+    def test_test_merge_requires_both_parents(self):
+        data = node()
+        data["potentialMergeCommit"]["parents"]["nodes"].pop()
+        self.assertIsNone(pr_unchanged.candidate(data)["base"])
 
     def test_a_test_merge_that_changes_files_is_not(self):
         self.assertIsNone(pr_unchanged.candidate(node(same=False))["base"])
@@ -199,6 +205,17 @@ class MainTests(unittest.TestCase):
         self.assertEqual(len(retry.calls), 1)
         self.assertIn(pr_unchanged.MARKER, retry.calls[0][-1])
 
+    def test_previous_head_test_merge_is_not_a_candidate(self):
+        for base in (MAIN, OLD):
+            with self.subTest(base=base):
+                stale = node(base=base)
+                stale["headRefOid"] = "f" * 40
+                api = Api([stale, node(number=8, base=base)], files=["a.cpp"])
+                code, out, err = self.run_main(api, ["--dry-run"])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(out, "would change #8: +already in main\nwould comment on #8\n")
+                self.assertEqual(api.calls, [])
+
     def test_a_dry_run_writes_nothing(self):
         api = Api([node()])
         _, out, _ = self.run_main(api, ["--dry-run"])
@@ -289,6 +306,7 @@ class MainTests(unittest.TestCase):
 
         code, _, _ = self.run_main(capture, ["--base", "AnyKyty"])
         self.assertEqual(code, 0)
+        self.assertIn("headRefOid", seen[0][3])
         self.assertIn("ref(qualifiedName: $baseRef)", seen[0][3])
         self.assertIn("baseRef=refs/heads/AnyKyty", seen[0])
         self.assertIn("baseRefName: $base", seen[0][3])
