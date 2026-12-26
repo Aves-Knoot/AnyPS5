@@ -37,7 +37,8 @@ def category(name):
         return "compile"
     if name == "Vulkan.GraphicsPipeline.create" or name.endswith(".pipeline_create"):
         return "create"
-    if name in ("Shader.PrepareArtifact", "Vulkan.GraphicsPipelinePrebuild", "Vulkan.ComputePipeline"):
+    if name in ("Shader.PrepareArtifact", "Vulkan.GraphicsPipelinePrebuild",
+                "Vulkan.GraphicsPipeline.modules_and_state", "Vulkan.ComputePipeline"):
         return "prepare"
     if "wait" in name.lower() and any(word in name.lower() for word in ("shader", "pipeline")):
         return "wait"
