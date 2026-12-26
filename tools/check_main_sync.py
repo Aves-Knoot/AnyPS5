@@ -109,9 +109,9 @@ def conflicts(repo, base, head):
             raise RuntimeError(f"git merge-tree --write-tree needs git 2.38 or newer; this git is {version[0]}.{version[1]}")
         raise RuntimeError(f"{repo}: git merge-tree failed: {result.stderr.strip()}")
     if result.returncode == 0:
-        return []
+        return False, []
     fields = result.stdout.split("\0")[1:]
-    return fields[:fields.index("")] if "" in fields else fields
+    return True, fields[:fields.index("")] if "" in fields else fields
 
 
 def merged_pull_requests(repo, mergebase, base, paths):
@@ -142,13 +142,15 @@ def report(repo, base, head):
     mine = set(names(repo, "diff", "-z", "--name-only", "--no-renames", mergebase, head, "--"))
     theirs = set(names(repo, "diff", "-z", "--name-only", "--no-renames", mergebase, base, "--"))
     shared = sorted(mine & theirs)
+    has_conflicts, paths = conflicts(repo, base, head)
     return {
         "base": base,
         "head": head,
         "mergebase": mergebase,
         "behind": behind,
         "ahead": ahead,
-        "conflicts": conflicts(repo, base, head),
+        "has_conflicts": has_conflicts,
+        "conflicts": paths,
         "shared": shared,
         "pulls": merged_pull_requests(repo, mergebase, base, shared),
     }
@@ -159,6 +161,8 @@ def render(data):
     if data["conflicts"]:
         out.append(f"merge: CONFLICT in {len(data['conflicts'])} file(s)")
         out += [f"  {name}" for name in data["conflicts"]]
+    elif data.get("has_conflicts"):
+        out.append("merge: CONFLICT (no paths reported by Git)")
     else:
         out.append("merge: clean")
     if data["shared"]:
@@ -244,7 +248,7 @@ def main(argv=None):
     except (RuntimeError, OSError) as error:
         parser.error(str(error))
     write_stdout((json.dumps(data, ensure_ascii=True) if args.json else render(data)) + "\n")
-    if data["conflicts"] or (args.strict and data["behind"]):
+    if data["has_conflicts"] or (args.strict and data["behind"]):
         return 1
     return 0
 

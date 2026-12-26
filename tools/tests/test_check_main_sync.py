@@ -525,6 +525,31 @@ class CheckMainSyncGitTests(CheckMainSyncFixture):
 
 
 class CheckMainSyncJsonTests(CheckMainSyncFixture):
+    def test_directory_conflict_without_paths_fails_sync(self):
+        self.repo.git("config", "merge.directoryRenames", "conflict")
+        (self.repo.path / "original").mkdir()
+        self.repo.write("original/a", "first\n")
+        self.repo.write("original/b", "second\n")
+        self.repo.commit("add directory")
+        self.branch("feature")
+        self.repo.write("original/c", "third\n")
+        self.repo.commit("add file to directory")
+        self.repo.git("checkout", "-q", "main")
+        for folder, name in (("left", "a"), ("right", "b")):
+            (self.repo.path / folder).mkdir()
+            self.repo.git("mv", f"original/{name}", folder)
+        self.repo.commit("split directory evenly")
+
+        result = run_tool(self.repo.path, "--head", "feature")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("merge: CONFLICT", result.stdout)
+        result = run_tool(self.repo.path, "--head", "feature", "--json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(data["has_conflicts"])
+        self.assertEqual(data["conflicts"], [])
+
+
     @unittest.skipIf(os.name == "nt", "Windows filenames cannot contain carriage returns")
     def test_json_preserves_carriage_returns_in_conflicting_paths(self):
         import json
@@ -554,6 +579,7 @@ class CheckMainSyncJsonTests(CheckMainSyncFixture):
         clean = run_tool(self.repo.path, "--head", "feature", "--json")
         self.assertEqual(clean.returncode, 0, clean.stderr)
         data = json.loads(clean.stdout)
+        self.assertFalse(data["has_conflicts"])
         self.assertEqual((data["ahead"], data["behind"], data["conflicts"], data["shared"], data["pulls"]), (1, 0, [], [], {}))
         self.repo.write("shared.txt", "main\n")
         self.repo.commit("main edit (#70003)")
@@ -561,6 +587,7 @@ class CheckMainSyncJsonTests(CheckMainSyncFixture):
         self.assertEqual(conflict.returncode, 1, conflict.stderr)
         data = json.loads(conflict.stdout)
         self.assertEqual((data["ahead"], data["behind"], data["conflicts"], data["shared"]), (1, 1, ["shared.txt"], ["shared.txt"]))
+        self.assertTrue(data["has_conflicts"])
         self.assertEqual(set(data["pulls"]), {"70003"})
         strict = run_tool(self.repo.path, "--head", data["mergebase"], "--json", "--strict")
         self.assertEqual(strict.returncode, 1, strict.stderr)
