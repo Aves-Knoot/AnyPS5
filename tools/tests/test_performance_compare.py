@@ -993,6 +993,47 @@ class VisualTripletTests(unittest.TestCase):
             for p in (p24, p32, ppm):
                 self.assertEqual(performance_compare.load_rgb_image(p), (3, 2, raw))
 
+    def test_visual_triplet_rejects_bmp_pixels_inside_dib(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "trace.jsonl"
+            trace.write_text(json.dumps(SUMMARY) + "\n", encoding="utf-8")
+            base = Path(directory) / "base.bmp"
+            candidate = Path(directory) / "candidate.bmp"
+            rows = [bytes(64 * 3)] * 64
+            write_bmp(base, 64, 64, rows, bpp=32, top_down=True)
+            rows[-1] = rows[-1][:-12] + b"\xff" * 12
+            write_bmp(candidate, 64, 64, rows, bpp=32, top_down=True)
+            self.assertFalse(performance_compare.evaluate_visual_triplet(base, base, candidate)["passed"])
+
+            frame = bytearray(candidate.read_bytes())
+            struct.pack_into("<I", frame, 10, 54 - 4 * 4)
+            candidate.write_bytes(frame)
+            cli = subprocess.run(
+                [sys.executable, str(Path(performance_compare.__file__)), str(trace), str(trace),
+                 "--visual-triplet", str(base), str(base), str(candidate)],
+                capture_output=True, text=True, encoding="utf-8", timeout=5,
+            )
+            self.assertEqual(cli.returncode, 2, cli.stderr)
+            self.assertIn("candidate.bmp: BMP pixel data overlaps header", cli.stderr)
+            self.assertEqual(cli.stdout, "")
+
+            write_bmp(candidate, 1, 1, [b"\x20\x40\x60"])
+            data = bytearray(candidate.read_bytes())
+            struct.pack_into("<I", data, 10, 50)
+            candidate.write_bytes(data[:54])
+            with self.assertRaisesRegex(ValueError, "overlaps header"):
+                performance_compare.load_rgb_image(candidate)
+
+            data[54:54] = bytes(108 - 40 + 4)
+            struct.pack_into("<I", data, 2, len(data))
+            struct.pack_into("<II", data, 10, 14 + 108 + 4, 108)
+            candidate.write_bytes(data)
+            self.assertEqual(performance_compare.load_rgb_image(candidate), (1, 1, b"\x20\x40\x60"))
+            struct.pack_into("<I", data, 10, 54)
+            candidate.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "overlaps header"):
+                performance_compare.load_rgb_image(candidate)
+
     def test_localized_tile_regression_is_caught_by_triplet_gate(self):
         with tempfile.TemporaryDirectory() as directory:
             w, h = 64, 64
