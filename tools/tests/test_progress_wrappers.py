@@ -48,6 +48,28 @@ class WrapperTests(unittest.TestCase):
         text = "int x;\n// first\n\n" + "/* second */\n" * 3 + "int y;\n"
         self.assertEqual(re.findall(r"\n[ \t]*\n", progress.code(text)), [])
 
+    def test_explicit_template_helper_keeps_caller_pending(self):
+        group = scan(
+            "template<typename T>\nstatic int Helper(int v) " + STUB_BODY +
+            "static int Helper(int v, int w) " + STUB_BODY +
+            "template<typename T, bool Flag = false>\nstatic int Inferred(T v) " + STUB_BODY +
+            "template<typename T>\nstatic int Helper(int v, int w) { return v + w; }\n"
+            "static int Forward(int v) { return Helper<Box<Pair<int, int>>> (v); }\n"
+            "int APS5_VABI Deduced(int v) { return Inferred(v); }\n"
+            "int APS5_VABI Named(int v) { return Inferred<int>(v); }\n"
+            "int APS5_VABI Explicit(int v) { return Helper<std::int8_t>(v); }\n"
+            "int APS5_VABI Global(int v) { int Helper = 0; return ::Helper<int>(Helper); }\n"
+            "int APS5_VABI Nested(int v) { return Forward(v); }\n"
+            "int APS5_VABI Overload(int v) { return Helper<int>(v, v); }\n"
+            "int APS5_VABI Less(int v) { int Helper = 0; return Helper < v > (0); }\n"
+            "int APS5_VABI Comma(int v) { int x = 1, Helper = 2; return Helper < v > (0); }\n"
+            "int APS5_VABI Scope(int v) { { int Helper = 1; } return Helper<int>(v); }\n"
+            "int APS5_VABI Dependent(Object& obj, int v) { return obj.template Helper<int>(v); }\n"
+            "int APS5_VABI Local(Object& obj, int v) { return obj.Helper<int>(v); }\n"
+        )
+        self.assertEqual(sorted(group["todo_names"]), ["Deduced", "Explicit", "Global", "Named", "Nested", "Scope"])
+        self.assertEqual(sorted(group["done_names"]), ["Comma", "Dependent", "Less", "Local", "Overload"])
+
     def test_nested_helpers_are_pending_in_either_source_order(self):
         for helpers in (
             "int Last() { NotImplemented_nid_no_patch(__func__); return 0; }\n"
