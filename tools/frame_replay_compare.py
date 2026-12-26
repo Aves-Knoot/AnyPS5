@@ -307,6 +307,7 @@ def _verify_inputs(report):
 def _comparison_checks(report):
     contexts = []
     work = []
+    warm_frames = []
     for run in report["runs"]:
         if run["phase"] != "trial" or run["assessment"]["issues"]:
             continue
@@ -317,10 +318,13 @@ def _comparison_checks(report):
             contexts.append(context)
         native = run["assessment"]["native"]
         work.append({key: native[key] for key in ("frames", "submits", "threads", "frames_compared")})
+        warm_frames.append([entry["frames"] for entry in native["passes"][1:]])
     if contexts and any(context != contexts[0] for context in contexts[1:]):
         report["issues"].append("observed host/GPU/driver context differs between trials")
     if work and any(counts != work[0] for counts in work[1:]):
         report["issues"].append("reported frame/submission/thread/reference counts differ between trials")
+    elif warm_frames and any(counts != warm_frames[0] for counts in warm_frames[1:]):
+        report["issues"].append("measured pass frame counts differ between trials")
     report["issues"] = list(dict.fromkeys(report["issues"]))
 
 
