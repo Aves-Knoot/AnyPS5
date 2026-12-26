@@ -702,6 +702,56 @@ summary['trace'] = f"aps5-trace-native123-{pid}.json.gz"
         time.sleep(1.2)
         self.assertFalse((self.folder / "orphan").exists())
 
+    def test_gui_distinguishes_worker_failure_from_cancel(self):
+        try:
+            import diagnostics_gui as gui
+        except ImportError as error:
+            self.skipTest(str(error))
+        window = gui.Window.__new__(gui.Window)
+        window.inbox = gui.queue.Queue()
+        window.root = mock.Mock()
+        window.progress = mock.Mock()
+        window.status = mock.Mock()
+        window.child = None
+
+        def collect(code, out, err=b"", cancel=False):
+            with mock.patch.object(gui.subprocess, "Popen"), mock.patch.object(gui.threading, "Thread"):
+                window.start("discover")
+            self.addCleanup(window.temp.cleanup)
+            child = window.child
+            child.poll.return_value = None
+            if cancel:
+                window.cancel()
+                child.terminate.assert_called_once_with()
+            child.communicate.return_value = out, err
+            child.returncode = code
+            window.collect()
+            window.child = None
+            return window.inbox.get_nowait()
+
+        self.assertEqual(collect(1, b"", cancel=True)["errors"], ["Cancelled"])
+        failure = collect(-9, b"")
+        self.assertEqual(failure["status"], "error")
+        self.assertIn("-9", failure["errors"][0])
+        for out in (b"{", b"[]", b"{}"):
+            with self.subTest(out=out):
+                self.assertIn("invalid", collect(0, out)["errors"][0])
+        self.assertIn("pipe failed", collect(1, b"", b"pipe failed")["errors"])
+        window.operation = "capture"
+        window.signal = self.folder / "late-stop"
+        window.child = mock.Mock()
+        window.child.poll.return_value = 1
+        window.child.returncode = 1
+        window.child.communicate.return_value = b"", b""
+        window.cancel()
+        self.assertTrue(window.signal.exists())
+        window.collect()
+        self.assertIn("status 1", window.inbox.get_nowait()["errors"][0])
+        window.child = None
+        for code, status in ((7, "incomplete"), (6, "error")):
+            data = {"schema_version": 1, "status": status, "errors": [{"code": code, "message": "stopped"}]}
+            self.assertEqual(collect(code, json.dumps(data).encode(), cancel=code == 6), data)
+
     def test_gui_completion(self):
         try:
             import diagnostics_gui as gui
@@ -710,6 +760,7 @@ summary['trace'] = f"aps5-trace-native123-{pid}.json.gz"
         window = gui.Window.__new__(gui.Window)
         window.inbox = gui.queue.Queue()
         window.child = mock.Mock()
+        window.cancel_requested = False
         window.child.communicate.side_effect = OSError("pipe failed")
         window.collect()
         result = window.inbox.get_nowait()

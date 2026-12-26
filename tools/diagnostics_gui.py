@@ -312,6 +312,7 @@ class Window:
             self.temp.cleanup()
             self.status.set(str(error))
             return
+        self.cancel_requested = False
         self.status.set("Running " + command)
         self.progress.start()
         threading.Thread(target=self.collect, daemon=True).start()
@@ -338,7 +339,16 @@ class Window:
                 raise ValueError
             self.inbox.put(result)
         except ValueError:
-            self.inbox.put({"status": "error", "errors": [err.decode(errors="replace") or "Cancelled"]})
+            if self.cancel_requested:
+                message = "Cancelled"
+            elif self.child.returncode:
+                message = f"Diagnostics worker exited with status {self.child.returncode}"
+            else:
+                message = "Diagnostics worker returned an invalid response"
+            errors = [message]
+            if err:
+                errors.append(err.decode(errors="replace"))
+            self.inbox.put({"status": "error", "errors": errors})
 
     def finish(self):
         if self.inbox.empty():
@@ -418,6 +428,8 @@ class Window:
 
     def cancel(self):
         if self.child:
+            if self.child.poll() is None:
+                self.cancel_requested = True
             if self.operation == "capture":
                 self.signal.touch()
             else:
