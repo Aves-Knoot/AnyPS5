@@ -5,6 +5,7 @@ import re
 import secrets
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 BODY_LIMIT = 125000
@@ -112,10 +113,37 @@ def prepare_notes(source, body, full, check=False, *, marker=None):
             raise ValueError(f"{destination}: release note output must be a regular file")
         if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
             raise PermissionError(f"Release note destination is read-only: {destination}")
+    (body_target, _), (full_target, _) = destinations
+    nested_error = "Release note outputs --body and --full cannot be nested"
+    for outer, inner in ((body_target, full_target), (full_target, body_target)):
+        if outer.parts == inner.parts[:len(outer.parts)]:
+            raise ValueError(nested_error)
+    created = []
+    try:
+        for target, _ in destinations:
+            missing = []
+            for parent in target.parents:
+                if parent.exists():
+                    break
+                missing.append(parent)
+            for parent in reversed(missing):
+                parent.mkdir()
+                created.append(parent)
+        if body_target.is_dir() or full_target.is_dir():
+            raise ValueError(nested_error)
+        if not body_target.exists() and not full_target.exists() and body_target.parent.samefile(full_target.parent):
+            with tempfile.TemporaryDirectory(dir=body_target.parent, prefix=".release-notes-") as directory:
+                probe = Path(directory) / body_target.name
+                probe.touch(exist_ok=False)
+                if (Path(directory) / full_target.name).exists():
+                    raise ValueError("Release note input and outputs must be distinct files")
+    except (OSError, ValueError):
+        for parent in reversed(created):
+            parent.rmdir()
+        raise
     staged = []
     try:
         for target, expected in reversed(destinations):
-            target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.parent / (".release-notes-" + secrets.token_hex(16))
             with temporary.open("xb") as output:
                 staged.append((temporary, target))

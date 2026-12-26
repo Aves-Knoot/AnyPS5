@@ -153,7 +153,6 @@ class PrepareWriteTests(ReleaseNotesCase):
 
     def test_successful_write_leaves_no_temporary_files(self):
         out = self.root / "out"
-        out.mkdir()
         body, full = out / "body.md", out / "full.md"
         self.write_source(json.dumps({"body": "## New Contributors\n* a\n"}))
         prepare_release_notes.prepare_notes(self.source, body, full)
@@ -437,6 +436,46 @@ class MainTests(ReleaseNotesCase):
         self.assertIn("distinct files", stderr)
         self.assertNotIn("Traceback", stderr)
         self.assertFalse(self.body.exists())
+
+    def test_nested_release_destinations_fail_before_staging(self):
+        payload = b'{"body":"notes"}'
+        self.write_source(payload)
+        insensitive = (self.root / "NOTES.JSON").exists()
+        for body, full, nested in (("out", "out/full.md", True), ("out/body.md", "out", True),
+                                   ("out", "other/../out/sub/full.md", True),
+                                   ("out", "OUT/full.md", insensitive), ("out/body.md", "OUT", insensitive)):
+            with self.subTest(body=body, full=full), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                code, stdout, stderr = self.run_main(["--input", str(self.source), "--body", str(root / body),
+                                                      "--full", str(root / full)])
+                self.assertEqual(self.source.read_bytes(), payload)
+                if nested:
+                    self.assertEqual((code, stdout), (2, ""))
+                    self.assertEqual(list(root.iterdir()), [])
+                    self.assertIn("cannot be nested", stderr)
+                else:
+                    self.assertEqual((code, stdout, stderr), (0, "", ""))
+                    self.assertEqual((root / body).read_bytes(), b"notes")
+                    self.assertEqual((root / full).read_bytes(), b"notes")
+
+        for first, second in (("out", "OUT"), ("é", "e\u0301"), ("out", "out2")):
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / first).touch()
+                aliases = (root / second).exists()
+                (root / first).unlink()
+                body, full = root / "new" / first, root / "new" / second
+                code, stdout, stderr = self.run_main(["--input", str(self.source), "--body", str(body),
+                                                      "--full", str(full), "--marker", "marker"])
+                self.assertEqual(self.source.read_bytes(), payload)
+                if aliases:
+                    self.assertEqual((code, stdout), (2, ""))
+                    self.assertEqual(list(root.iterdir()), [])
+                    self.assertIn("distinct files", stderr)
+                else:
+                    self.assertEqual((code, stdout, stderr), (0, "", ""))
+                    self.assertEqual(body.read_bytes(), b"notes\nmarker\n")
+                    self.assertEqual(full.read_bytes(), b"notes")
 
     def test_missing_required_option_is_a_usage_error(self):
         code, _, stderr = self.run_main(["--input", str(self.source)])
