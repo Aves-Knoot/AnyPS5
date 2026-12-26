@@ -84,6 +84,7 @@ _WRAPPER_CANDIDATE = re.compile(r"\)\s*(?:const\s*)?(?:noexcept\s*)?(?:->\s*[\w:
 DISCARD = re.compile(r"\(void\)\s*\w+\s*;")
 EMPTY_RETURN = re.compile(r"return\s*;")
 CONST_RETURN = re.compile(r"return\s+(?:[+-]?\s*(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*|\w+|\"(?:\\.|[^\"\\])*\")\s*;")
+_DEFAULT_DECLARATION = re.compile(r"\b(\w+)\s*\([^;{}=]*=(?:[^;{}]|\{[^;{}]*\})*\)\s*(?:noexcept\s*)?;")
 WRAPPER_RETURN = re.compile(r"return\s+(\w+)\s*\(([^()]*)\)\s*;")
 BARE_THROW = re.compile(r"(?:throw\b|(?:::\s*)?GuestFault_nid_no_patch\s*\()[^;]*;")
 FLAT_SEGMENTS = ("GLOBAL_", "SCRATCH_")
@@ -858,63 +859,71 @@ def inert_statement(statement, wrappers, parameters):
     return bool(call) and call.group(1) in wrappers
 
 
-def _classify_inert(body, wrappers, signature):
+def _classify_inert(definition, helpers, defaults):
     parameters = None
     terminals = 0
-    wrapper_target = None
-    for statement in _iter_statements(body):
+    targets = set()
+    for statement in _iter_statements(definition.body):
         statement = statement.strip()
         if not statement:
             continue
         if DISCARD.fullmatch(statement):
             continue
         if terminals:
-            return False, None
+            return None
         if EMPTY_RETURN.fullmatch(statement) or CONST_RETURN.fullmatch(statement) or BARE_THROW.fullmatch(statement):
             returned = _RETURN_IDENT.fullmatch(statement)
             if returned is not None:
                 if parameters is None:
-                    parameters = inert_parameters(signature)
+                    parameters = inert_parameters(definition.signature)
                 if returned.group(1) in parameters:
-                    return False, None
+                    return None
             terminals = 1
             continue
         call = WRAPPER_RETURN.fullmatch(statement)
         if call:
-            target = call.group(1)
-            if target in wrappers:
-                terminals = 1
-                continue
-            wrapper_target = target
+            name = call.group(1)
+            candidates = helpers.get(name, ())
+            if len(candidates) > 1:
+                arguments = call_arguments(statement, call.start(2) - 1)
+                if arguments is not None:
+                    count = len(arguments)
+                    candidates = [d for d in candidates if count <= d.maximum and
+                                  (name in defaults or d.required <= count)]
+            if not candidates:
+                return None
+            targets.update(candidates)
             terminals = 1
             continue
-        return False, None
-    return wrapper_target is None, wrapper_target
+        return None
+    return targets
 
 
-def inert_body(body, wrappers, signature):
-    is_inert, _ = _classify_inert(body, wrappers, signature)
-    return is_inert
+def inert_body(definition, helpers, defaults, wrappers):
+    targets = _classify_inert(definition, helpers, defaults)
+    return targets is not None and targets <= wrappers
 
 
-def inert_wrappers(helpers):
-    names = set()
+def inert_wrappers(helpers, defaults):
+    inert = set()
     pending = {}
-    for name, group in helpers.items():
-        latest = group[-1]
-        is_inert, target = _classify_inert(latest.body, names, latest.signature)
-        if is_inert:
-            names.add(name)
-        elif target is not None and target in helpers:
-            pending[name] = target
+    for group in helpers.values():
+        for definition in group:
+            targets = _classify_inert(definition, helpers, defaults)
+            if targets is None:
+                continue
+            if targets <= inert:
+                inert.add(definition)
+            else:
+                pending[definition] = targets
     while pending:
-        found = [name for name, target in pending.items() if target in names]
+        found = [d for d, targets in pending.items() if targets <= inert]
         if not found:
             break
-        for name in found:
-            names.add(name)
-            del pending[name]
-    return names
+        for definition in found:
+            inert.add(definition)
+            del pending[definition]
+    return inert
 
 
 def shared_source_owners(path):
@@ -989,8 +998,9 @@ def scan_library(path):
                 continue
             done.add(name)
             if wrappers is None:
-                wrappers = inert_wrappers(helpers)
-            (inert if inert_body(definition.body, wrappers, definition.signature) else live).add(name)
+                defaults = set(_DEFAULT_DECLARATION.findall(text)) if any(len(g) > 1 for g in helpers.values()) else set()
+                wrappers = inert_wrappers(helpers, defaults)
+            (inert if inert_body(definition, helpers, defaults, wrappers) else live).add(name)
     todo -= done
     inert -= live
     group = {"name": path.name, "label": path.name.removeprefix("libSce"), "done": len(done), "todo": len(todo),

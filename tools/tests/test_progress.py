@@ -1348,6 +1348,40 @@ class ProgressConstantReturnTests(unittest.TestCase):
             "int APS5_VABI Wrapped(int value) { return Identity(value); }\n")
         self.assertEqual(group["inert_names"], [])
 
+    def test_inert_wrappers_resolve_overloads_by_arity_in_either_order(self):
+        base = progress.summarize([self.scan(
+            "int APS5_VABI Live(int v) { NotImplemented_nid_no_patch(__func__); return 0; }\n"
+            "int APS5_VABI Empty() { NotImplemented_nid_no_patch(__func__); return 0; }\n")])
+        identity = "static int Helper(int v) { return v; }\n"
+        constant = "static int Helper() { return 0; }\n"
+        for helpers in (identity + constant, constant + identity):
+            with self.subTest(helpers=helpers):
+                group = self.scan(helpers +
+                    "static int Forward() { return Helper(); }\n"
+                    "int APS5_VABI Live(int v) { return Helper(v); }\n"
+                    "int APS5_VABI Empty() { return Forward(); }\n")
+                self.assertEqual(group["done_names"], ["Empty", "Live"])
+                self.assertEqual(group["inert_names"], ["Empty"])
+                report = "\n".join(progress.compare("Libraries", "Library", "functions", base,
+                                                    progress.summarize([group])))
+                warning = report.split("behaviourally empty (constant return or throw)</summary>")[-1]
+                self.assertIn("| libSceExample | `Empty` |", warning)
+                self.assertNotIn("`Live`", warning)
+
+        group = self.scan(identity +
+            "static int Helper(double v, int extra = 0) { return 0; }\n"
+            "int APS5_VABI Live(int v) { return Helper(v); }\n"
+            "int APS5_VABI Empty(double v) { return Helper(v, 1); }\n")
+        self.assertEqual(group["inert_names"], ["Empty"])
+
+        for default in ("0", "{}", "int{}"):
+            group = self.scan(
+                f"static int Helper(int v, int extra = {default});\n"
+                "static int Helper(double v) { return 0; }\n"
+                "static int Helper(int v, int extra) { return v; }\n"
+                "int APS5_VABI Live(int v) { return Helper(v); }\n")
+            self.assertEqual(group["inert_names"], [])
+
     def test_multiple_statements_do_not_hide_work(self):
         group = self.scan(
             "int APS5_VABI Discarded(int value) { (void)value; return 0; }\n"
