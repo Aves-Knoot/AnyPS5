@@ -257,6 +257,55 @@ void CheckTouchpad() {
     }
 
     Begin();
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+    const auto first = ExpectTouch("first contact", 0, 1, 400, 500);
+    Publish(0);
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, other));
+    const auto replacement = ExpectTouch("replacement contact", 0, 1, 1500, 300);
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+    const auto moved = ExpectTouch("replacement after moving", 0, 1, 400, 500);
+    if (first.touch_data_touch0_id == replacement.touch_data_touch0_id || moved.touch_data_touch0_id != replacement.touch_data_touch0_id) {
+        ++failures;
+        std::fprintf(stderr, "contact id must change on replacement and stay the same on movement\n");
+    }
+    PadData history[4]{};
+    if (Pad::Read(history, 4) != 4 || history[0].touch_data_touch0_id != first.touch_data_touch0_id ||
+        history[1].touch_data_touch_num != 0 || history[2].touch_data_touch0_id != replacement.touch_data_touch0_id ||
+        history[3].touch_data_touch0_id != moved.touch_data_touch0_id) {
+        ++failures;
+        std::fprintf(stderr, "buffered contacts disagree with the ids returned by ReadState\n");
+    }
+
+    Begin();
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+    const auto held = ExpectTouch("continuously held finger", 0, 1, 400, 500);
+    for (int i = 0; i < 128; ++i) {
+        PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger, other));
+        const auto pair = ExpectTouch("second finger down", 0, 2, 400, 500);
+        if (pair.touch_data_touch0_id != held.touch_data_touch0_id || pair.touch_data_touch1_id == held.touch_data_touch0_id) {
+            ++failures;
+            std::fprintf(stderr, "held finger lost or shared its id on contact %d\n", i + 1);
+        }
+        PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+        ExpectTouch("second finger lifted", 0, 1, 400, 500);
+    }
+
+    Begin();
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+    for (int i = 0; i < 127; ++i) {
+        PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger, other));
+        PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, finger));
+    }
+    const auto beforeWrap = ExpectTouch("finger before id wrap", 0, 1, 400, 500);
+    Publish(0);
+    PadPublishInputForPort_nid_postfix(0, Touching(false, false, 0, other));
+    const auto afterWrap = ExpectTouch("replacement at id wrap", 0, 1, 1500, 300);
+    if (beforeWrap.touch_data_touch0_id == afterWrap.touch_data_touch0_id) {
+        ++failures;
+        std::fprintf(stderr, "replacement reused the last reported id at wraparound\n");
+    }
+
+    Begin();
     Publish(0, 0, 0, true);
     PadPublishInputForPort_nid_postfix(0, Touching(true, false));
     Publish(0);
