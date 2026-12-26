@@ -95,6 +95,21 @@ class RuntimeCallGraphTests(unittest.TestCase):
         self.assertIn("sceAudioOutInit", runtime_call_graph.report(graph, consumer="engine.guest.prx"))
         self.assertIn("sceAudioOutOutput", runtime_call_graph.report(graph, provider="libSceAudioOut.guest.prx"))
 
+    def test_report_distinguishes_same_image_at_different_addresses(self):
+        value = document()
+        value["edges"] = [edge(), edge(calls=2), edge(calls=5, address="0x201120"),
+                          edge(calls=4, provider_address="0x403080")]
+        graph = runtime_call_graph.load_graph(self.write(value))
+        consumer = "game.guest.prx+0x120"
+        imported = "libSceAudioOut / sceAudioOutOutput"
+        provider = "libSceAudioOut.guest.prx+0x80"
+        self.assertEqual(runtime_call_graph.report(graph).splitlines()[-3:], [
+            f"| 5 | {consumer} (0x201120) | {imported} | {provider} (0x3080) |",
+            f"| 4 | {consumer} (0x1120) | {imported} | {provider} (0x403080) |",
+            f"| 3 | {consumer} (0x1120) | {imported} | {provider} (0x3080) |",
+        ])
+        self.assertIn(f"| 5 | {consumer} | {imported} | {provider} |", runtime_call_graph.report(graph, limit=1))
+
     def test_report_can_focus_on_unresolved_images(self):
         unresolved = edge(consumer=None, consumer_offset=None, address="0x9980", provider=None, provider_offset=None,
                           provider_address="0xabc0")
