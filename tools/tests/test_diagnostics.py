@@ -133,6 +133,32 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(engine.comparison_metrics({area: {"threads": threads}}),
                              {area + ".worker.busy_ms_per_frame": 4, area + ".worker.wait_ms_per_frame": 6})
 
+    def test_diagnostics_rejects_mismatched_companion_presents(self):
+        path = self.folder / "aps5-summary.jsonl"
+        end = dict(name="present window end", ph="i", ts=40000, tid=2, pid=7, s="g")
+        other = dict(SUMMARY, window=dict(spec="frames 900:3", first_present=900, ms=40),
+                     env={"APS5_TRACE_FRAMES": "900:3"})
+        gap = EVENTS[:-2] + [dict(EVENTS[-2], args=dict(present=605)), EVENTS[-1]]
+        for events, summary, frames in ((EVENTS + [end], other, 3), (EVENTS[:-1], SUMMARY, 1),
+                                        (gap, dict(SUMMARY, trace_dropped=True), 2)):
+            self.trace.write_bytes(gzip.compress(json.dumps(events).encode()))
+            path.write_text(json.dumps(summary), encoding="utf-8")
+            for source in (self.trace, self.folder):
+                report = self.cli("analyze", source, code=7)
+                trace = next(item for item in report["artifacts"] if item["kind"] == "trace")
+                self.assertIsNone(trace["metadata"]["summary"])
+                self.assertEqual(trace["quality"]["warnings"], ["Summary disagrees with recorded presents"])
+                self.assertEqual(trace["performance"]["frames"], frames)
+        comparison = self.cli("compare", self.trace, self.trace, code=7)
+        self.assertNotIn("native", comparison["comparisons"][0])
+        path.write_text(json.dumps(SUMMARY), encoding="utf-8")
+        legacy = [dict(event, args={}) if event["name"] == "present" else event for event in EVENTS]
+        for events in (EVENTS, legacy):
+            self.trace.write_bytes(gzip.compress(json.dumps(events).encode()))
+            trace = self.cli("analyze", self.trace)["artifacts"][0]
+            self.assertEqual(trace["metadata"]["summary"], SUMMARY)
+            self.assertEqual(trace["performance"]["frames"], 3)
+
     def test_trace(self):
         first = self.cli("analyze", self.trace, "--thread", "presenter", "--compact")
         self.assertEqual(first, self.cli("analyze", self.trace, "--thread", "presenter"))

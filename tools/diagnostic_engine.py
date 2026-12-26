@@ -328,6 +328,13 @@ def trace_data(item, data, options, summary):
     if isinstance(data, dict):
         item["additional"] = {k: v for k, v in data.items() if k != "traceEvents"}
     quality = item["quality"]
+    if summary:
+        first = summary["window"]["first_present"]
+        if len(trace.presents) != summary["presents"] or any(
+                present is not None and (type(present) is not int or present != first + index)
+                for index, (_, present) in enumerate(trace.presents)):
+            quality["warnings"].append("Summary disagrees with recorded presents")
+            summary = None
     dropped = summary and summary.get("trace_dropped")
     if summary and trace.window_end is not None and not math.isclose(
             summary["window"]["ms"] * 1000, trace.window_end, abs_tol=1):
