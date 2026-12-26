@@ -287,6 +287,20 @@ class EnvReferenceTests(unittest.TestCase):
         self.assertEqual(found["APS5_REAL"][0][1], 4)
         self.assertEqual(found["APS5_GENERATED"][0][1], 6)
 
+    def test_python_getenv_recognizes_quote_styles_and_defaults(self):
+        source = Path("tools/settings.py")
+        text = ('import os\n'
+                'value = os.getenv("APS5_MAIN", "0")\n'
+                "other = os.getenv('ANYPS5_OTHER')\n"
+                "nested = os.getenv(\n"
+                "    'APS5_OUTER', os.getenv(\"APS5_INNER\"))\n"
+                "dynamic = os.getenv('APS5_PREFIX' + suffix)\n"
+                "ignored = custom_os.getenv('APS5_CUSTOM', '0')\n")
+        cpp = 'getenv("APS5_EXTRA", 0); std::getenv("APS5_STD", 1);'
+        found = env_reference.reads_from_sources([(source, text), (Path("core/sample.cpp"), cpp)])
+        self.assertEqual({name: [site[1] for site in sites] for name, sites in found.items()},
+                         {"APS5_MAIN": [2], "ANYPS5_OTHER": [3], "APS5_OUTER": [4], "APS5_INNER": [5]})
+
     def test_invalid_python_tokens_report_the_source(self):
         root = self.fixture()
         source = root / "core" / "broken.py"

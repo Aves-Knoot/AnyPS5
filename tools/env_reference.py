@@ -26,6 +26,7 @@ _RAW_PREFIXES = frozenset(("R", "u8R", "uR", "UR", "LR"))
 _NEWLINE_RE = re.compile(r"\n")
 READER_TOKENS = {
     "getenv": ("getenv",),
+    "os.getenv": ("os.getenv",),
     "_wgetenv": ("wgetenv",),
     "IsEnvironmentSet": ("IsEnvironmentSet",),
     "MaskFromEnvironment": ("MaskFromEnvironment",),
@@ -78,7 +79,8 @@ def _name(prefixes):
 def forms(prefixes=PREFIXES):
     name = _name(prefixes)
     readers = (
-        ("getenv", re.compile(r'(?:std::)?getenv\(\s*"(?P<name>' + name + r')"\s*\)')),
+        ("getenv", re.compile(r'(?<!\bos\.)(?:std::)?getenv\(\s*"(?P<name>' + name + r')"\s*\)')),
+        ("os.getenv", re.compile(r'(?<=\bos\.)getenv\(\s*(?P<quote>["\'])(?P<name>' + name + r')(?P=quote)(?=\s*[,)])')),
         ("_wgetenv", re.compile(r'(?:std::)?_?wgetenv\(\s*L"(?P<name>' + name + r')"\s*\)')),
         ("IsEnvironmentSet", re.compile(r'IsEnvironmentSet\(\s*"(?P<name>' + name + r')"\s*\)')),
         ("MaskFromEnvironment", re.compile(r'MaskFromEnvironment\(\s*"(?P<name>' + name + r')"\s*\)')),
