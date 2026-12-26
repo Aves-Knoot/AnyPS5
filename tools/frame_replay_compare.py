@@ -515,7 +515,7 @@ def _offline_report(directory):
             raise ValueError("invalid process evidence")
         if process.keys() & {"arm", "phase", "iteration", "path"}:
             raise ValueError(f"process evidence contains run identity: {run_path}")
-        if process.get("returncode") is not None and type(process["returncode"]) is not int:
+        if "returncode" not in process or (process["returncode"] is not None and type(process["returncode"]) is not int):
             raise ValueError("invalid process return code")
         if not isinstance(process.get("io_errors"), list) or any(not isinstance(error, str) for error in process["io_errors"]):
             raise ValueError("invalid process I/O evidence")
