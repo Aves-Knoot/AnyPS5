@@ -70,6 +70,21 @@ class ReplayTests(unittest.TestCase):
         findings, _ = library_oracle.replay("replay", "modules", "x.golden.tsv", set(), 5, run)
         self.assertEqual(findings, {"g": ("throw", "sceAgcCbBranch(dcb:1024) threw 'reserved bits are set'")})
 
+    def test_inconsistent_replay_summary_is_rejected(self):
+        difference = "DIFF\ta\tf(-) ret console=0x0 anyps5=0x1\n"
+        summary = "SUMMARY\tcompared 1\tmismatched 1\tskipped 0\n"
+        clean = "SUMMARY\tcompared 1\tmismatched 0\tskipped 0\n"
+        for output in (summary, "log: " + difference + summary, difference + clean, clean + clean,
+                       "SUMMARY\tcompared 1\n", clean.replace("skipped 0", "skipped ?"),
+                       difference + summary.replace("compared 1", "compared 0")):
+            with self.subTest(output=output), self.assertRaisesRegex(SystemExit, "x.golden.tsv: .*SUMMARY"):
+                library_oracle.replay("replay", "modules", "x.golden.tsv", set(), 5, Script(Done(0, output, "RUN\ta\n")))
+
+        output = ("MISSING\ta\tf\nBADSPEC\tb\tbad\nDIFF\tc\tg(-) threw 'error'\n"
+                  "SUMMARY\tcompared 1\tmismatched 1\tskipped 2\n")
+        findings, _ = library_oracle.replay("replay", "modules", "x.golden.tsv", set(), 5, Script(Done(0, output, "RUN\tc\n")))
+        self.assertEqual(findings, {"a": ("missing", "f"), "b": ("badspec", "bad"), "c": ("throw", "g(-) threw 'error'")})
+
     def test_a_failure_before_any_case_stops(self):
         run = Script(Done(139, "", "loader error\n"))
         with self.assertRaises(SystemExit):

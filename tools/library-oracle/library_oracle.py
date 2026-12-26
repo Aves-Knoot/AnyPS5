@@ -161,15 +161,31 @@ def replay(binary, modules, golden, skip, timeout, run=subprocess.run):
             code, output, errors = done.returncode, text(done.stdout), text(done.stderr)
         except subprocess.TimeoutExpired as expired:
             code, output, errors, hung = None, text(expired.stdout), text(expired.stderr), True
+        differences_seen = 0
         findings = dict(failures)
         summary = None
         for line in output.splitlines():
             fields = line.split("\t")
             if fields[0] in ("DIFF", "MISSING", "BADSPEC") and len(fields) > 2:
+                if fields[0] == "DIFF":
+                    differences_seen += 1
                 detail = "\t".join(fields[2:])
                 findings[fields[1]] = ("throw" if fields[0] == "DIFF" and " threw '" in detail else fields[0].lower(), detail)
             elif fields[0] == "SUMMARY":
-                summary = " ".join(fields[1:])
+                if code != 0:
+                    continue
+                if summary is not None:
+                    raise SystemExit(f"{golden}: repeated replay SUMMARY")
+                summary = "\t".join(fields[1:])
+        if summary is not None:
+            number = r"0|[1-9][0-9]{0,9}"
+            counts = re.fullmatch(rf"compared ({number})\tmismatched ({number})\tskipped (?:{number})", summary)
+            if not counts:
+                raise SystemExit(f"{golden}: malformed replay SUMMARY: {summary}")
+            compared, mismatched = map(int, counts.groups())
+            summary = summary.replace("\t", " ")
+            if mismatched > compared or mismatched != differences_seen:
+                raise SystemExit(f"{golden}: inconsistent replay SUMMARY: {summary}, read {differences_seen} DIFF records")
         if not hung and code == 0 and summary is not None:
             return findings, summary
         started = [line.split("\t", 1)[1] for line in errors.splitlines() if line.startswith("RUN\t")]
