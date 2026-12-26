@@ -262,7 +262,7 @@ def compare(baseline, candidate):
             "graphics_track": graphics, "notes": notes}
 
 
-FRAME_TIMING_INTERVAL = re.compile(r"\bflip_interval_ms=([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
+FRAME_TIMING_INTERVAL = re.compile(r"flip_interval_ms=([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
 
 
 def load_frame_intervals(path):
@@ -302,17 +302,21 @@ def load_frame_intervals(path):
             else:
                 raise ValueError(f"{path}: expected JSON array or object")
     if not parsed_whole_json:
-        for line_number, line in enumerate(stripped.splitlines(), 1):
+        for line_number, line in enumerate(text.splitlines(), 1):
             item = line.strip()
             if not item or item.startswith("#"):
                 continue
             if "[FrameTiming]" in item:
-                match = FRAME_TIMING_INTERVAL.search(item)
-                if match:
-                    try:
-                        raw_values.append(float(match.group(1)))
-                    except ValueError as error:
-                        raise ValueError(f"{path}:{line_number}: invalid flip_interval_ms {match.group(1)!r}") from error
+                fields = [token for token in item.split() if token.startswith("flip_interval_ms=")]
+                if not fields:
+                    continue
+                match = FRAME_TIMING_INTERVAL.fullmatch(fields[0])
+                if len(fields) != 1 or not match:
+                    raise ValueError(f"{path}:{line_number}: expected one numeric flip_interval_ms")
+                interval = float(match.group(1))
+                if not math.isfinite(interval) or interval <= 0:
+                    raise ValueError(f"{path}:{line_number}: invalid flip_interval_ms {match.group(1)!r}")
+                raw_values.append(interval)
                 continue
             if item.startswith("{"):
                 try:
