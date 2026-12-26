@@ -1095,6 +1095,28 @@ test('reloading restores shared and player-specific remaps of the same button', 
     });
 });
 
+test('reloading restores shared and player-specific axis remaps with other edits', async t => {
+    const storage = draftStorage();
+    const axes = 'SDLAxis:righty = RightStickY\nSDLAxis:P2:righty = -RightStickY\nSDLAxis:P4:lefttrigger = R2\n';
+    await t.test('edit a setting after importing axis remaps', async sub => {
+        const app = await setup(sub, 'draft-axis-edit', storage);
+        await app.importFile('anyps5-input.ini', axes);
+        changeValue(mouseSensitivity(app), '2', 'input');
+    });
+    await t.test('restore the setting and each controller scope', async sub => {
+        const app = await setup(sub, 'draft-axis-restore', storage);
+        assert.equal(app.get('draft-dialog').open, true);
+        app.get('restore-draft').click();
+        assert.equal(app.get('preview').value, 'MouseSensitivity = 2\n' + axes);
+        const control = name => app.get('axis-remaps').children.find(item => item.querySelector('span').textContent === name).querySelector('select');
+        assert.equal(control('SDLAxis:righty').value, 'RightStickY');
+        changeValue(app.get('controller-remap-scope'), 'P2');
+        assert.equal(control('SDLAxis:P2:righty').value, '-RightStickY');
+        changeValue(app.get('controller-remap-scope'), 'P4');
+        assert.equal(control('SDLAxis:P4:lefttrigger').value, 'R2');
+    });
+});
+
 test('restoring unfinished edits retains invalid fields and does not enable export', async t => {
     const data = JSON.parse(storedConfiguration('invalid title id'));
     data.entries[0].value = '';
@@ -1158,6 +1180,9 @@ for (const [name, raw] of [
     ['unknown player button', storedConfiguration().replace('"button":"a"', '"button":"P2:unknown"')],
     ['duplicate player button', storedConfiguration().replace('{"button":"a","destination":"Circle"}',
         '{"button":"P2:a","destination":"Cross"},{"button":"P2:a","destination":"Circle"}')],
+    ['unknown axis slot', storedConfiguration().replace('"axis":"lefty"', '"axis":"P5:lefty"')],
+    ['duplicate player axis', storedConfiguration().replace('{"axis":"lefty","destination":"-LeftStickY"}',
+        '{"axis":"P2:lefty","destination":"LeftStickY"},{"axis":"P2:lefty","destination":"-LeftStickY"}')],
     ['oversized', 'x'.repeat(4 * 1024 * 1024 + 1)]
 ]) {
     test(`ignores the ${name} draft without breaking editing`, async t => {
