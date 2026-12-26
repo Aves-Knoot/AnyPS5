@@ -412,6 +412,33 @@ class RunnerTests(ReplayFixture):
         self.assertIn("native replay completed 3 of 4 requested passes", report["runs"][0]["assessment"]["issues"])
         self.assertEqual(report["observations"]["baseline"]["healthy_trials"], 0)
 
+    def test_equal_frame_totals_with_unequal_measured_passes(self):
+        self.recipe.update(warmups=0, repeat=4)
+        baseline = (3, 2, 2, 5)
+        for name, candidate, expected_pairs in (("different", (3, 3, 3, 3), 0),
+                                                ("reordered", (3, 5, 2, 2), 0),
+                                                ("matching", (4, 2, 2, 5), 2)):
+            with self.subTest(name=name):
+                results = {}
+                for arm, counts in (("baseline", baseline), ("candidate", candidate)):
+                    native = native_result()
+                    native.update(frames=9, replay_s=0.09, frame_ms={"p50": 5, "p90": 5, "max": 5, "each": [5] * 6})
+                    native["passes"] = [dict(native["passes"][0], frames=count, p50=5, gpu_busy_ms=12, timed_batches=3)
+                                        for count in counts]
+                    results[arm] = native
+                bundle = self.root / name
+                with mock.patch.object(sys.modules[__name__], "native_result",
+                                       side_effect=lambda: results[self.calls[-1]["arm"]]):
+                    live = self.run_comparison(bundle)
+                for result in (live, runner._offline_report(bundle)):
+                    self.assertTrue(result["complete"])
+                    self.assertEqual(result["issues"], [] if expected_pairs else
+                                     ["measured pass frame counts differ between trials"])
+                    for arm in runner.ARMS:
+                        self.assertEqual(result["observations"][arm]["healthy_trials"], 2)
+                    for key in ("fps", "warm_ms_per_frame", "warm_gpu_ms_per_frame"):
+                        self.assertEqual(result["paired_observations"][key]["n"], expected_pairs)
+
     def test_repeat_must_stay_within_its_bounds(self):
         for value in (0, 101, 2.0, "4"):
             with self.subTest(value=value):
