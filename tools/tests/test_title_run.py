@@ -1438,6 +1438,27 @@ class PreparationTests(unittest.TestCase):
         title_run.reset_work(work)
         self.assertEqual((source / "modules/readme.txt").read_bytes(), b"text")
 
+    def test_relink_args_respect_terminator_and_literal_values(self):
+        report = "Needed module not converted: libPlugin.prx at modules/libPlugin.prx; add --module-dir modules\n"
+        entry = {"relink": ["--rpath", "--", "--"], "fixed_base": "0x400000"}
+        executable, commands, _, work = self.prepare_with_relinker_report(report, entry)
+        tail = ["--rpath", "--", "--linux-fixed-base", "0x400000", "--", str(work / "input/eboot.elf"), str(executable)]
+        self.assertEqual([command[1:] for command in commands], [tail, ["--module-dir", "modules", *tail]])
+
+        entry = {"relink": ["--registry", "--"], "fixed_base": "0x400000", "executables": ["child.bin"]}
+        for platform in ("windows", "macos"):
+            with self.subTest(platform=platform):
+                self.assertEqual(title_run.relink_args(entry, platform, intel_host=True),
+                                 [f"--{platform}", "--registry", "--to-intel", f"--{platform}-fixed-base",
+                                  "0x400000", "--executable", "child.bin", "--"])
+
+        for option, value in (("--rpath", "--macos"), ("--module-dir", "--to-intel"), ("--exclude-sce-module", "--to-avx")):
+            with self.subTest(option=option):
+                self.assertEqual(title_run.relink_args({"relink": [option, value]}, "macos"),
+                                 ["--macos", option, value, "--to-rosetta"])
+        self.assertEqual(title_run.relink_args({"relink": ["--rpath", "--", "--to-avx"]}, "macos", intel_host=True),
+                         ["--macos", "--rpath", "--", "--to-avx"])
+
     def test_prepare_converts_a_needed_module_the_relinker_reports(self):
         report = "Needed module not converted: libPlugin.prx at modules/libPlugin.prx; add --module-dir modules\n"
         executable, commands, staged, work = self.prepare_with_relinker_report(report, {"relink": ["--registry"]})
