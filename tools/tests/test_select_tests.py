@@ -1263,6 +1263,54 @@ class CTestIndexFileTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_reordered_selected_tests_cannot_retry_the_wrong_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = Path(sys.executable).as_posix()
+            failed = f'add_test(failed "{runner}" -c "raise SystemExit(1)")\n'
+            passed = f'add_test(passed "{runner}" --version)\n'
+            registrations = root / "CTestTestfile.cmake"
+            registrations.write_text(failed + passed, encoding="utf-8")
+            (root / "select.tests").write_text('{"2": "passed", "1": "failed"}\n', encoding="utf-8")
+            command = [sys.executable, str(TOOL), "ctest", directory]
+            history = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(history.returncode, 8, history.stdout + history.stderr)
+            self.assertIn("1 tests failed out of 2", history.stdout)
+
+            registrations.write_text(passed + failed, encoding="utf-8")
+            result = subprocess.run([*command, "--rerun-failed"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("Run select again", result.stderr)
+            self.assertNotRegex(result.stdout, r"Start\s+\d+:")
+
+    def test_ctest_filters_preserve_saved_registration_indices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = Path(sys.executable).as_posix()
+            (root / "CTestTestfile.cmake").write_text(
+                "".join(f'add_test({name} "{runner}" --version)\n' for name in ("foo", "bar", "baz")),
+                encoding="utf-8")
+            (root / "select.tests").write_text('{"2": "bar"}\n', encoding="utf-8")
+            command = [sys.executable, str(TOOL), "ctest", directory]
+            for options in (["-R", "ba"], ["-R", "^bar$"], ["-E", "foo"], ["-R", "^baz$"]):
+                with self.subTest(options=options):
+                    result = subprocess.run([*command, "-N", *options], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn(": baz", result.stdout)
+                    if options[-1] == "^baz$":
+                        self.assertIn("Total Tests: 0", result.stdout)
+                    else:
+                        self.assertIn("Test #2: bar", result.stdout)
+                        self.assertIn("Total Tests: 1", result.stdout)
+
+            result = subprocess.run([*command, "-R", "^baz$"], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("No tests were found", result.stderr)
+
+            result = subprocess.run([*command, "-N", "-R", "ba", "--union"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("--union requires a value", result.stderr)
+
     def test_rerun_failed_uses_only_previous_failures_in_the_saved_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1373,8 +1421,11 @@ class CTestIndexFileTests(unittest.TestCase):
             history = subprocess.run(["ctest", "--test-dir", directory], capture_output=True, text=True)
             self.assertIn("1 tests failed out of 2", history.stdout)
             (root / "select.tests").write_text('{"1": "same"}\n', encoding="utf-8")
-            command = [sys.executable, str(TOOL), "ctest", directory, "--rerun-failed"]
-            result = subprocess.run(command, capture_output=True, text=True)
+            command = [sys.executable, str(TOOL), "ctest", directory]
+            result = subprocess.run([*command, "-I", "2,2,1"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("same name", result.stderr)
+            result = subprocess.run([*command, "--rerun-failed"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertNotRegex(result.stdout, r"Start\s+\d+:")
 
