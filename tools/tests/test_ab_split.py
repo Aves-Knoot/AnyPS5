@@ -397,6 +397,26 @@ class AbSplitTests(unittest.TestCase):
         lines[index] = lines[index].replace("0 ranges dropped", "3 ranges dropped")
         self.assertTrue(ab_split.split(lines)["metrics"])
 
+    def test_partial_syncwait_site_lists_do_not_lower_phase_means(self):
+        import ab_split_csv
+
+        lines = phase_lines("A", 0, 100, 10, 100, 400, 40, 8, 200, 30)
+        lines += phase_lines("B", 1, 140, 40, 100, 400, 40, 8, 200, 30)
+        metric = "syncwait GPU ms/report"
+        header = lines[-1].split(" copy ")[0]
+        for partial in (header, lines[-1].split(" fill ")[0] + " fill 1/1", lines[-1].split(" by queue:")[0]):
+            with self.subTest(partial=partial):
+                result = ab_split.split(lines[:-1] + [partial])
+                self.assertEqual(result["phases"][1]["clean_reports"]["syncwait"], 1)
+                self.assertEqual(result["phases"][1]["metrics"][metric], 40.0)
+                rows = csv.DictReader(io.StringIO(ab_split_csv.render(result)))
+                row = next(row for row in rows if row["metric"] == metric)
+                self.assertEqual([row[key] for key in ("a", "b", "change_pct", "noise_mean")], ["40.0", "40.0", "0.0", "0.0"])
+
+        result = ab_split.split(lines[:-1] + [header + "; batches ahead by queue:"])
+        self.assertEqual(result["phases"][1]["clean_reports"]["syncwait"], 2)
+        self.assertEqual(result["phases"][1]["metrics"][metric], 20.0)
+
     def test_unrecognised_reports_are_skipped(self):
         self.assertIsNone(ab_split.parse_report("gputime", "[gputime] disabled"))
         self.assertIsNone(ab_split.parse_report("draw", "[draw] pipelined depth 64"))
