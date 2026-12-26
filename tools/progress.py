@@ -1460,8 +1460,10 @@ def open_pr_progress_section(estimate):
     reasons = estimate.get("excluded_reasons", {})
     reason_text = ", ".join(f"{count} {escape(reason.replace('_', ' '))}" for reason, count in sorted(reasons.items()))
     excluded = f'; {prs["excluded"]} excluded' + (f" ({reason_text})" if reason_text else "")
-    return ["<h2>Potential library progress with open PRs</h2>",
-            f'<p>Current: {baseline["percent"]}% ({baseline["done"]}/{baseline["total"]}); '
+    base_sha = estimate.get("base_sha")
+    revision = f" at <code>{escape(base_sha)}</code>" if isinstance(base_sha, str) and base_sha else ""
+    return ["<h2>Open PR estimate for all libraries</h2>",
+            f'<p>Baseline{revision}: {baseline["percent"]}% ({baseline["done"]}/{baseline["total"]}); '
             f'combined open PR estimate: <strong>{potential["percent"]}% '
             f'({potential["done"]}/{potential["total"]})</strong>. '
             f'{prs["included"]} of {prs["open"]} open PRs included{excluded}. '

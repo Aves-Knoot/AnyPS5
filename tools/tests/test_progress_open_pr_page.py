@@ -20,10 +20,29 @@ class OpenPrProgressPageTests(unittest.TestCase):
         html = progress.summary({"done": 0, "total": 0, "percent": 0, "groups": []},
                                 {"done": 0, "total": 0, "percent": 0, "groups": [], "extra": []},
                                 open_pr_progress=estimate)
+        self.assertIn("Baseline: 20.0% (2/10)", html)
         self.assertIn("combined open PR estimate: <strong>40.0% (4/10)</strong>", html)
         self.assertIn("6 of 8 open PRs included; 2 excluded (2 conflict)", html)
         data = progress.site_data({"percent": 0, "groups": []}, {"percent": 0, "groups": []}, None, estimate)
         self.assertEqual(data["open_pr_progress"], estimate)
+
+    def test_estimate_identifies_whole_tree_baseline_for_filtered_report(self):
+        libraries = progress.summarize([{"name": "A", "done": 0, "todo": 1},
+                                        {"name": "B", "done": 1, "todo": 0}])
+        selected = progress.select_libraries(libraries, ["A"])
+        estimate = {"available": True, "generated_at": "now", "base_sha": "a" * 40,
+                    "baseline": {"done": 1, "total": 2, "percent": 50.0},
+                    "potential": {"done": 2, "total": 2, "percent": 100.0},
+                    "pull_requests": {"open": 1, "included": 1, "excluded": 0}}
+        progress.validate_open_pr_progress(estimate)
+        html = progress.summary(selected, dict(progress.summarize([]), extra=[]), open_pr_progress=estimate)
+        self.assertIn("<th>Total</th><th>0</th><th>1</th><th>0.0%</th>", html)
+        self.assertIn("Open PR estimate for all libraries", html)
+        self.assertIn(f'Baseline at <code>{estimate["base_sha"]}</code>: 50.0% (1/2)', html)
+        self.assertIn("100.0% (2/2)", html)
+        self.assertNotIn("Current: 50.0%", html)
+        estimate["base_sha"] = "<base&>"
+        self.assertIn("&lt;base&amp;&gt;", progress.open_pr_progress_section(estimate)[1])
 
     def test_unavailable_estimate_does_not_change_current_progress(self):
         estimate = {"available": False, "generated_at": "2026-11-10T00:00:00Z", "reason": "API unavailable"}
