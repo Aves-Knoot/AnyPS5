@@ -371,6 +371,27 @@ class AbSplitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "completion records"):
             ab_split.split(lines)
 
+    def test_failed_draw_commits_only_refuse_counted_reports(self):
+        lines = log()
+        settled = next(i for i, line in enumerate(lines) if line.startswith("[ab] phase B 1 settled"))
+        first, counted = [i for i in range(settled, len(lines)) if lines[i].startswith("[draw]")][:2]
+        lines[first] = lines[first].replace("0 failed;", "1 failed;")
+        self.assertEqual(ab_split.split(lines)["phases"][1]["metrics"]["committer us/commit"], 180.0)
+        lines[counted] = lines[counted].replace("0 failed;", "2 failed;")
+        with self.assertRaisesRegex(ValueError, "failed draw commits"):
+            ab_split.split(lines)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "failed.log"
+            path.write_text("".join(lines), encoding="utf-8")
+            for script, flags in (("ab_split.py", []), ("ab_split.py", ["--json"]), ("ab_split_csv.py", [])):
+                with self.subTest(script=script, flags=flags):
+                    result = subprocess.run([sys.executable, str(Path(ab_split.__file__).with_name(script)), str(path), *flags],
+                                            capture_output=True, text=True, encoding="utf-8", timeout=5)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("failed draw commits", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
     def test_dropped_gpu_ranges_in_a_counted_report_refuse_the_comparison(self):
         lines = log()
         index = next(i for i, line in enumerate(lines) if line.startswith("[ab] phase B 1 settled"))

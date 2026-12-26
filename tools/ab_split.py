@@ -24,6 +24,7 @@ the mean of the differences. Every arm other than A gets its own row of each met
 A requested program's phase metric is omitted if a report lists 12 programs
 without it: the list may be truncated, so the program's time is unknown.
 A counted present report with missing batch completion records also refuses the comparison.
+A counted draw report with failed commits refuses the comparison.
 Logs with dropped native profiling output are refused because they may omit phase boundaries."""
 
 PHASE = re.compile(r"\[ab\] phase ([A-Za-z0-9_+]+) ([0-9]+) (begins|settled) at present ([0-9]+) \(t ([0-9]+(?:\.[0-9]+)?) s\)(:.*)?")
@@ -81,6 +82,9 @@ def parse_report(kind, text):
         truncated = len(re.findall(r" (?:draw )?0x[0-9a-f]+ x\d+ [\d.]+ms", programs_text)) >= 12
         return {"total": total, "presents": presents, "programs": programs, "programs_truncated": truncated, "classes": classes}
     if kind == "draw":
+        failed = re.search(r"\b(\d+) failed;", text)
+        if failed and int(failed.group(1)):
+            raise ValueError(f"failed draw commits in a settled A/B phase ({failed.group(1)}); committer timing includes failed work")
         commits, per_commit = number(r": (\d+) commits at", text), number(r"commits at ([\d.]+) us each", text)
         enqueued, room = number(r"; (\d+) enqueued behind", text), number(r"waiting ([\d.]+) us per draw for room", text)
         if None in (commits, per_commit, enqueued, room) or "; drains:" not in text:
