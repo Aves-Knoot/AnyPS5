@@ -281,6 +281,59 @@ class DebtSplitTests(unittest.TestCase):
         self.assertIn("utf-8", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_split_refuses_case_collisions_before_writing(self):
+        self.write(INDEX, index([B_STUB, A_STUB, A_STUB.replace("libSceA", "libscea")], []))
+        original = (self.root / INDEX).read_bytes()
+        directory = self.root / debt_split.DEBT_DIR
+        directory.mkdir()
+        with self.assertRaisesRegex(ValueError, "libSceA.md.*libscea.md"):
+            debt_split.command_split(self.root)
+        self.assertEqual((self.root / INDEX).read_bytes(), original)
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_split_refuses_hard_links_before_writing(self):
+        first = self.root / debt_split.debt_file("libSceA")
+        second = self.root / debt_split.debt_file("libSceB")
+        last = self.root / debt_split.debt_file("libSceC")
+        original = (self.root / INDEX).read_bytes()
+        existing = b"# libSceB technical debt\n\nExisting note.\n"
+        second.parent.mkdir()
+        for target in (second, self.root / INDEX):
+            with self.subTest(target=target):
+                first.unlink(missing_ok=True)
+                second.write_bytes(existing)
+                (self.root / INDEX).write_bytes(original)
+                os.link(target, last)
+                with self.assertRaisesRegex(ValueError, "libSceC.md"):
+                    debt_split.command_split(self.root)
+                self.assertFalse(first.exists())
+                self.assertEqual(second.read_bytes(), existing)
+                self.assertEqual((self.root / INDEX).read_bytes(), original)
+            last.unlink()
+
+    def test_split_late_decode_error_preserves_all_destinations(self):
+        first, second, last = (self.root / debt_split.debt_file(name) for name in ("libSceA", "libSceB", "libSceC"))
+        original = (self.root / INDEX).read_bytes()
+        existing = b"# libSceA technical debt\n\nExisting note.\n"
+        first.parent.mkdir(parents=True)
+        first.write_bytes(existing)
+        last.write_bytes(b"\xff")
+
+        result = self.tool("split")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(last.name, result.stderr)
+        self.assertEqual((self.root / INDEX).read_bytes(), original)
+        self.assertEqual(first.read_bytes(), existing)
+        self.assertFalse(second.exists())
+        self.assertEqual(last.read_bytes(), b"\xff")
+
+        last.write_bytes(b"# libSceC technical debt\n")
+        self.split()
+        self.assertIn("Existing note.", self.read(first))
+        for path, entry in ((first, A_STUB), (second, B_STUB), (last, C_STUB)):
+            self.assertEqual(self.read(path).count(entry.replace("../../", "../../../")), 1)
+            self.assertNotIn(entry, self.read(INDEX))
+
     def test_split_preserves_external_urls_and_rewrites_local_links(self):
         links = ["HTTPS://example.test/guide#intro", "//example.test/guide#intro",
                  "https://example.test/guide", "MAILTO:author@example.test"]

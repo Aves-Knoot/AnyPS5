@@ -7,6 +7,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 from check_conventions import DEBT as INDEX, debt_name
@@ -256,11 +257,25 @@ def command_split(root):
     above = [item for kind, section, item in parse(text) if section is None and kind == "entry"]
     if above:
         sys.exit(f"{INDEX}: an entry is above the first ### section, so there is no section to file it under: {above[0].splitlines()[0][:100]}")
+    index_info = (root / INDEX).stat()
+    destinations = {(index_info.st_dev, index_info.st_ino): root / INDEX}
+    pending = []
     for name, sections in files.items():
+        path = root / debt_file(name)
+        try:
+            info = path.stat()
+            identity = (info.st_dev, info.st_ino)
+        except FileNotFoundError:
+            identity = unicodedata.normalize("NFC", str(path.resolve()).casefold())
+        if identity in destinations:
+            raise ValueError(f"conflicting split destinations: {destinations[identity]} and {path}")
+        destinations[identity] = path
         existing = read_debt(root, name)
         for section, entries in sections.items():
             existing.setdefault(section, []).extend(entries)
-        write_debt(root, name, existing, order, read_preamble(root, name))
+        pending.append((name, existing, read_preamble(root, name)))
+    for name, sections, preamble in pending:
+        write_debt(root, name, sections, order, preamble)
     if index_note() not in index:
         index.insert(1, index_note())
     write_lf(root / INDEX, render_index(index))
