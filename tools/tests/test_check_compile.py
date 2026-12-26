@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -98,6 +100,45 @@ class CheckCompileDatabaseNulTests(unittest.TestCase):
 
 
 class CheckCompileHeaderTests(CheckCompileFixture):
+    def test_removed_headers_check_recorded_consumers(self):
+        header = self.source("old.h")
+        consumer = self.source("consumer.c", '#include "old.h"\n')
+        other = self.source("other.c")
+        removed = self.source("removed.cpp")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], cwd=self.root, check=True)
+        script = self.compiler(
+            "import sys\nfrom pathlib import Path\n"
+            "source = Path(sys.argv[-1])\n"
+            "if 'old.h' in source.read_text() and not source.with_name('old.h').exists():\n"
+            "    sys.exit('missing old.h')\n")
+        self.manifest([{"directory": str(self.build), "file": str(source), "output": source.stem + ".o",
+                        "arguments": [sys.executable, str(script), str(source)]} for source in (consumer, other)])
+        normalize = check_compile.normalized_output
+        recorded = {normalize(self.build, "consumer.o"): {normalize(self.build, header)},
+                    normalize(self.build, "other.o"): set()}
+        args = ["--base", "HEAD", "--build", str(self.build), "--headers"]
+        header.unlink()
+        removed.unlink()
+        self.assertEqual(check_compile.changed(self.root, "HEAD"), [])
+        for rename in (False, True):
+            with self.subTest(rename=rename):
+                if rename:
+                    subprocess.run(["git", "restore", "old.h"], cwd=self.root, check=True)
+                    subprocess.run(["git", "mv", "old.h", "new.h"], cwd=self.root, check=True)
+                    other.write_text("int y;\n", encoding="utf-8")
+                output, errors = StringIO(), StringIO()
+                with patch.object(check_compile, "repository", return_value=self.root), \
+                        patch.object(check_compile, "ninja_header_owners", return_value=(recorded, set())) as owners, \
+                        redirect_stdout(output), redirect_stderr(errors):
+                    self.assertEqual(check_compile.main([*args, "--dry-run"]), 0, errors.getvalue())
+                    units = json.loads(output.getvalue())["translation_units"]
+                    self.assertCountEqual([Path(unit["source"]) for unit in units], [other, consumer] if rename else [consumer])
+                    expected = [header, self.root / "new.h"] if rename else [header]
+                    self.assertCountEqual(owners.call_args.args[2].values(), expected)
+                    self.assertEqual(check_compile.main(args), 1, errors.getvalue())
+                    self.assertIn("missing old.h", errors.getvalue())
+
     def test_checks_only_configurations_that_include_the_header(self):
         cmake = shutil.which("cmake")
         ninja = shutil.which("ninja")

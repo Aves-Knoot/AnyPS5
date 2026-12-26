@@ -238,13 +238,16 @@ def changed(root, base, suffixes=CPP):
     fork = capture(["git", "-C", str(root), "merge-base", base, "HEAD"])
     if fork.returncode != 0:
         raise ValueError(f"git merge-base {base}: {fork.stderr.strip()}")
-    result = capture(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", "-z", fork.stdout.strip()])
+    result = capture(["git", "-C", str(root), "diff", "--name-status", "--no-renames", "--diff-filter=ADM",
+                      "-z", fork.stdout.strip()])
     if result.returncode != 0:
         raise ValueError(f"git diff {base}: {result.stderr.strip()}")
     untracked = capture(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"])
     if untracked.returncode != 0:
         raise ValueError(f"git ls-files: {untracked.stderr.strip()}")
-    names = dict.fromkeys(result.stdout.split("\0") + untracked.stdout.split("\0"))
+    fields = iter(result.stdout.split("\0"))
+    names = dict.fromkeys(name for status, name in zip(fields, fields) if status != "D" or name.endswith(HEADERS))
+    names.update(dict.fromkeys(untracked.stdout.split("\0")))
     return [name for name in names if name.endswith(suffixes)]
 
 
