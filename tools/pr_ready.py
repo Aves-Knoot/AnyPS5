@@ -363,7 +363,9 @@ def main(argv=None):
             return 0
         prs = (fetch(repo) if args.base == "main" else fetch(repo, args.base)) if args.author is None else (
             fetch_author(repo, args.author) if args.base == "main" else fetch_author(repo, args.author, args.base))
-        closed = closed_with_label(repo, args.base) if args.author is None else []
+        if args.author is None:
+            closed = dict.fromkeys(closed_with_label(repo, args.base))
+            prs = [pr for pr in prs if pr["number"] not in closed]
     except subprocess.CalledProcessError as error:
         parser.error((error.stderr or str(error)).strip())
     except (ValueError, KeyError, TypeError, RecursionError) as error:

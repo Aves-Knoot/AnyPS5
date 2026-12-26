@@ -433,6 +433,28 @@ class MainTests(unittest.TestCase):
         self.assertEqual(calls, [("pr", "edit", "5", "-R", "o/r", "--remove-label", "review queue")])
         self.assertIn("changed #5: -review queue", out)
 
+    def test_closed_during_fetch_frees_queue_slot(self):
+        calls = []
+        prs = [node(number=5, labels=["review queue"]), node(number=6)]
+        with patch("pr_ready.QUEUE_SIZE", 1):
+            code, out, _ = self.run_main(["--issue", "8"], prs, calls, closed=[5])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [
+            ("pr", "edit", "5", "-R", "o/r", "--remove-label", "review queue"),
+            ("pr", "edit", "6", "-R", "o/r", "--add-label", "review queue"),
+            ("issue", "edit", "8", "-R", "o/r", "--body", pr_ready.queue_body([make(number=6)], 1, 1)),
+        ])
+        self.assertIn("1 of 1 open pull requests have no blocker; 1 queued", out)
+
+    def test_closed_during_fetch_removes_label_once(self):
+        calls = []
+        prs = [node(number=5, labels=["review queue"], draft=True)]
+        code, out, _ = self.run_main(["--dry-run", "--issue", "8"], prs, calls, closed=[5, 5])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(out.count("would change #5: -review queue"), 1)
+        self.assertIn("0 of 0 open pull requests have no blocker; 0 queued", out)
+
     def test_explain_prints_the_blockers_and_writes_nothing(self):
         calls = []
         _, out, _ = self.run_main(["--explain", "7"], [node(number=7, draft=True)], calls)
