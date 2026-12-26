@@ -886,6 +886,23 @@ class ExportGapTests(unittest.TestCase):
                         self.assertIn("would overwrite input", error)
                         self.assertEqual(target.read_bytes(), before)
 
+            with self.subTest(cache="first download"):
+                cache = Path(directory) / "aerolib.csv"
+                target = Path(directory) / "AEROLIB.CSV"
+                database = db.read_bytes()
+                response = io.BytesIO(database)
+                response.headers = {}
+                with patch.object(nid_names, "DEFAULT_CACHE", cache), patch("urllib.request.urlopen", return_value=response):
+                    code, _, error = run_tool_with_stderr(root, prx, args + [str(target)])
+                if cache == target or target.samefile(cache):
+                    self.assertEqual(code, 2)
+                    self.assertIn("would overwrite input", error)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertEqual(target.read_bytes(), (missing + "\n").encode())
+                if cache != target:
+                    self.assertEqual(cache.read_bytes(), database)
+
     def test_out_refuses_to_overwrite_export_table(self):
         first = nid_names.compute_nid("sceExampleAlpha")
         with tempfile.TemporaryDirectory() as directory:

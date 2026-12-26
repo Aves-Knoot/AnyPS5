@@ -669,6 +669,8 @@ def main(argv=None):
             raise GapError(f"{db_path}: cannot read NID database: {error}") from error
         except ValueError as error:
             raise GapError(str(error)) from error
+        if args.out is not None and same_file(args.out, db_path):
+            raise GapError(f"output {args.out!r} would overwrite input {db_path!r}")
         console = load_console_nids(modules, args.export_table, args.nids, args.elf)
         report = []
         missing_nids = []
