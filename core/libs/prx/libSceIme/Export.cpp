@@ -339,6 +339,7 @@ void RestoreRefusedFilteredEdit(Session& session, const std::u16string& oldText,
 
 bool CommitFilteredEdit(Session& session, const std::u16string* filtered, const std::u16string& oldText,
                         std::uint32_t oldCaret, std::uint32_t tentativeCaret, std::uint64_t committedRevision) {
+    if (session.committedRevision != committedRevision) return true;
     const std::uint32_t currentCaret = session.caret;
     if (filtered) {
         if (!TextDestinationsWritable(session, filtered->size() + 1)) {
@@ -349,8 +350,7 @@ bool CommitFilteredEdit(Session& session, const std::u16string* filtered, const 
         NormalizeCaret(session);
     }
     if (session.text == oldText) {
-        if (session.committedRevision == committedRevision)
-            RestoreRefusedFilteredEdit(session, oldText, oldCaret, tentativeCaret, currentCaret);
+        RestoreRefusedFilteredEdit(session, oldText, oldCaret, tentativeCaret, currentCaret);
         return true;
     }
     if (!SyncBuffers(session)) {

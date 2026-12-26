@@ -1266,6 +1266,42 @@ void CheckRefusedFilterKeepsNestedCommit() {
     Require(sceImeClose_nid_postfix() == 0, "close the nested commit session");
 }
 
+template <bool refuse>
+int32_t APS5_VABI NestedIdentityFilter(char16_t* outText, uint32_t* outTextLength, const char16_t* sourceText,
+                                       uint32_t sourceTextLength) {
+    if (std::u16string_view(sourceText, sourceTextLength) == u"a") {
+        g_nestedUpdateRc = sceImeUpdate(Record);
+        if (refuse) return 1;
+    }
+    std::memcpy(outText, sourceText, sourceTextLength * sizeof(char16_t));
+    *outTextLength = sourceTextLength;
+    return 0;
+}
+
+void CheckNestedFilterKeepsNewerEdit() {
+    for (const auto filter : {&NestedIdentityFilter<false>, &NestedIdentityFilter<true>}) {
+        Buffers buffers;
+        Param param = MakeParam(buffers, 8);
+        param.filter = reinterpret_cast<ImeTextFilter>(filter);
+        Require(sceImeOpen_nid_postfix(&param, nullptr) == 0, "open for nested typing");
+        Drain();
+        g_nestedUpdateRc = -1;
+        Publish(ImeHostInputKind::Text, "a");
+        Publish(ImeHostInputKind::Text, "b");
+        const auto events = Drain();
+        Require(g_nestedUpdateRc == 0, "nested typing update");
+        Require(std::u16string_view(buffers.text) == u"ab", "nested typing keeps the input buffer");
+        Require(std::memcmp(buffers.work, u"ab", sizeof(u"ab")) == 0, "nested typing keeps the work buffer");
+        Require(events.size() == 1, "only the nested edit delivers an update");
+        RequireText(events.front(), EventUpdateText, u"ab", 2, 1, 1);
+        ImeKeyboardView view;
+        Require(ImeReadKeyboardView_nid_postfix(view) && view.text == u"ab" && view.caret == 2, "nested typing view");
+        Publish(ImeHostInputKind::Text, "c");
+        RequireText(Drain().at(0), EventUpdateText, u"abc", 3, 2, 1);
+        Require(sceImeClose_nid_postfix() == 0, "close after nested typing");
+    }
+}
+
 int g_failedSetInsideRc = 0;
 
 int32_t APS5_VABI FailingSetInsideAndStripFilter(char16_t* outText, uint32_t* outTextLength, const char16_t*, uint32_t) {
@@ -1537,6 +1573,7 @@ int main() {
     CheckTextFilter();
     CheckRefusedFilterKeepsCaret();
     CheckRefusedFilterKeepsNestedCommit();
+    CheckNestedFilterKeepsNewerEdit();
     CheckHostEvents();
     CheckMultilineHostNavigation();
     CheckMalformedHostText();
