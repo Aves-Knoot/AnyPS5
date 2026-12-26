@@ -17,6 +17,18 @@ class BehaviorTests(unittest.TestCase):
         b["result"] = {"$handle": 2}
         self.assertEqual(subject.compare_behavior([a], [b, b])["mismatches"]["sequence"]["retries"], 1)
 
+    def test_retry_arguments_follow_comparison_rules(self):
+        for first, following, retries in ((1, True, 0), (1, 1.0, 0), (1.0, 1.125, 2), (1.0, 1.126, 0)):
+            with self.subTest(first=first, following=following):
+                reference = dict(function="poll", args=[{"x": first}], result=0)
+                actual = dict(reference, result=1)
+                next_call = dict(actual, args=[{"x": following}], result=2)
+                calls = [actual, next_call, dict(actual, result=3), dict(actual, function="close"), actual]
+                report = subject.compare_behavior([reference], calls, tolerance=0.125)
+                mismatch = report["mismatches"]["sequence"]
+                self.assertEqual(mismatch["changes"], [dict(path=("result",), expected=0, actual=1)])
+                self.assertEqual(mismatch["retries"], retries)
+
     def test_threads(self):
         a = dict(thread="one", function="f", args=[], result=0)
         b = dict(a, thread="two")
