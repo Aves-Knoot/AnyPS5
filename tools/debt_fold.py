@@ -193,13 +193,30 @@ def _apply_state(lines, found, operation):
             lines.append(heading)
             lines.append("")
         stop = next((index for index in range(start + 1, len(lines)) if lines[index].startswith("#")), len(lines))
-        inside = [span for span in found if start < span[0] < stop and span[2].startswith("| ") == row]
+        body_lines = operation.body.split("\n")
+        at = start + 1
+        if row:
+            body_lines = [line for line in body_lines if line.strip()]
+            columns = body_lines[0].count("|") - 1
+            tables = [i + 2 for i in range(start + 1, stop - 1)
+                      if lines[i].startswith("| Name | NID |") and lines[i].count("|") == columns + 1
+                      and lines[i + 1].rstrip() == "| --- " * columns + "|"]
+            if len(tables) != 1 or lines.count(heading) != 1:
+                raise FoldError(f"{operation.fragment}:{operation.line}: expected one matching Name/NID table in {operation.target}")
+            if any(not ROW.fullmatch(line) or line.count("|") != columns + 1 for line in body_lines):
+                raise FoldError(f"{operation.fragment}:{operation.line}: expected rows with {columns} columns")
+            at = tables[0]
+            end = at
+            while end < stop and ROW.fullmatch(lines[end]):
+                end += 1
+            stop = end
+        inside = [span for span in found if at <= span[0] < stop and span[2].startswith("| ") == row]
         op_target = target(operation.body) if inside else None
         same = [span for span in inside if op_target in span[2] and target(span[2]) == op_target] if op_target else []
-        at = (same or inside)[-1][1] if inside else start + 1
-        body_lines = operation.body.split("\n")
+        if inside:
+            at = (same or inside)[-1][1]
         new = space(body_lines) if gap else body_lines
-        if not inside or gap:
+        if (not inside and not row) or gap:
             new = [""] + new
         lines[at:at] = new
         delta = len(new)
