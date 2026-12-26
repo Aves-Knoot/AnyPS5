@@ -217,6 +217,20 @@ class ImportEvidenceTests(unittest.TestCase):
         self.delivered = self.checks
         self.assertEqual(self.render(), [])
 
+    def test_missing_result_does_not_revive_a_failure_before_a_neutral_report(self):
+        self.logs[2][5:] = []
+        failure = self.other_report("failure", "4:12:1")
+        neutral = self.other_report("neutral", "4:13:1")
+        self.delivered = [check | {"id": i, "app": {"slug": "github-actions"}} for i, check in
+                          enumerate((failure, neutral), 1)]
+        self.assertEqual(self.render(), [])
+        self.delivered.append(self.other_report("action_required", "4:14:1") |
+                              {"id": 3, "app": {"slug": "github-actions"}})
+        self.render()
+        self.assertEqual(self.writes, [neutral])
+        self.delivered = self.checks
+        self.assertEqual(self.render(), [])
+
     def test_a_report_that_lands_during_a_restore_stays_last(self):
         second, third = self.other_report("success", "4:15:1"), self.other_report("failure", "4:16:1")
         self.arrivals = [[second], [third]]
