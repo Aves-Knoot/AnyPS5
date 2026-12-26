@@ -17,9 +17,10 @@ import base_ref
 CPP =(".cpp", ".cc", ".cxx", ".c")
 HEADERS = (".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp")
 DROP = ("-c", "-MD", "-MMD", "--write-dependencies", "--write-user-dependencies",
-        "-MP", "-fsyntax-only", "-fno-syntax-only", "-save-temps", "--save-temps",
+        "-MP", "-ftime-trace", "-ftime-trace-verbose", "-fsyntax-only", "-fno-syntax-only", "-save-temps", "--save-temps",
         "-save-temps=cwd", "-save-temps=obj", "--save-temps=cwd", "--save-temps=obj")
-DROP_WITH_VALUE = ("-o", "--output", "-MT", "-MF", "-MQ", "-MJ", "-serialize-diagnostics", "--serialize-diagnostics")
+DROP_WITH_VALUE = ("-o", "--output", "-MT", "-MF", "-MQ", "-MJ",
+                   "-dependency-file", "-gen-cdb-fragment-path", "-serialize-diagnostics", "--serialize-diagnostics")
 PREPROCESSING = ("-E", "--preprocess", "-M", "--dependencies", "-MM", "--user-dependencies",
                  "-MG", "--print-missing-file-dependencies", "-P", "--no-line-commands",
                  "-C", "-CC", "-dM", "-dD", "-dI")
@@ -537,7 +538,8 @@ def syntax_arguments(arguments, directory, source):
                 trimmed.append(forwarded)
             index += 1
             continue
-        if not positional and argument.startswith(("-save-temps=", "--save-temps=")):
+        if not positional and argument.startswith(("-save-temps=", "--save-temps=", "-ftime-trace=",
+                                                   "-ftime-trace-granularity=", "-ftime-trace-verbose=")):
             index += 1
             continue
         if not positional and argument == "--output=":
