@@ -188,8 +188,8 @@ class FoldTests(unittest.TestCase):
         self.assertNotIn("﻿", self.debt())
 
     def test_change_and_remove_by_a_unique_piece_of_text(self):
-        self.fragment("a", f"# libSceExample\n\n## change [sceExampleA]\n\n- [sceExampleA]({LINK}) (libSceExample) - clears the pool, as the 4.03 module does\n\n"
-                           "## remove On Windows the [example worker]\n")
+        self.fragment("a", "# libSceExample\n\n## remove On Windows the [example worker]\n \t\n\n"
+                           f"## change [sceExampleA]\n\n- [sceExampleA]({LINK}) (libSceExample) - clears the pool, as the 4.03 module does\n")
         self.assertEqual(self.run_fold()[0], 0)
         text = self.debt()
         self.assertIn("clears the pool, as the 4.03 module does", text)
@@ -254,6 +254,20 @@ class FoldTests(unittest.TestCase):
                 self.assertIn("changes/a.md:3: ", error)
                 self.assertIn(expected, error)
                 self.assertEqual(self.debt(), BASE)
+
+    def test_remove_rejects_nonempty_unrecognized_body(self):
+        fragment = self.root / "docs/dev/debt/changes/a.md"
+        for body in ("replacement text", "* replacement", "  - replacement", "  ## chnage [sceExampleB]"):
+            for args in (("--check",), ()):
+                with self.subTest(body=body, args=args):
+                    self.write(DEBT, BASE)
+                    self.fragment("a", f"# libSceExample\n\n## remove [sceExampleA]\n\n{body}\n")
+                    original = fragment.read_bytes()
+                    code, _, error = self.run_fold(*args)
+                    self.assertEqual(code, 1)
+                    self.assertIn("changes/a.md:3: 'remove' takes no entry", error)
+                    self.assertEqual(self.debt(), BASE)
+                    self.assertEqual(fragment.read_bytes(), original)
 
     def test_refuses_the_same_entry_twice_in_one_fragment(self):
         changed = f"- [sceExampleA]({LINK}) (libSceExample) - returns 0, as the module does\n"
