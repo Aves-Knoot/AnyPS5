@@ -386,6 +386,26 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(row["configuration_differences"], {"resolution": [SUMMARY["resolution"]], "scene": ["intro"]})
         self.assertEqual(report["omitted"]["/comparisons/0/configuration_differences/resolution"], 1)
 
+    def test_uncollected_milestones_are_not_zero_frames(self):
+        import diagnostics
+
+        for name, frames in (("missing-metadata-gpu", None), ("stop-assert", 0), ("stop-none", 12580)):
+            with self.subTest(name=name):
+                path = str(FIXTURES / f"{name}.json")
+                summary = diagnostics.execute(diagnostics.arguments(["summary", path]))
+                self.assertEqual(summary["status"], "complete")
+                item = summary["artifacts"][0]
+                self.assertEqual(item["outcome"]["framesPresented"], frames)
+                self.assertEqual(bool(item["quality"]["unavailable"]), frames is None)
+                guide = diagnostics.execute(diagnostics.arguments(["guide", "--input", path]))
+                self.assertEqual("startup" in guide["suggested_topics"], frames == 0)
+        path = FIXTURES / "missing-metadata-gpu.json"
+        report = self.cli("analyze", path)["artifacts"][0]
+        self.assertEqual(report["metadata"]["run"]["framesPresented"], 0)
+        aggregate = self.cli("aggregate", path)
+        self.assertEqual(aggregate["runs"], 1)
+        self.assertEqual(aggregate["errors"], [])
+
     def test_report_gpu_sections_follow_independent_coverage(self):
         data = json.loads((FIXTURES / "stop-unsupported-shader.json").read_text(encoding="utf8"))
         path = self.folder / "report.json"
