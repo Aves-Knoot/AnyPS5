@@ -91,8 +91,9 @@ def parse_report(kind, text):
     if kind == "syncwait":
         if "):" not in text:
             return None
-        sites = text.split("):", 1)[1].split("; batches ahead", 1)[0]
-        return {"wait_ms": finite_sum(finite(float(ms)) for ms in re.findall(r" \d+/([\d.]+)ms", sites))}
+        sites, marker, _ = text.split("):", 1)[1].partition("; batches ahead by queue:")
+        wait_ms = finite_sum(finite(float(ms)) for ms in re.findall(r" \d+/([\d.]+)ms", sites))
+        return {"wait_ms": wait_ms} if marker else None
     return None
 
 
