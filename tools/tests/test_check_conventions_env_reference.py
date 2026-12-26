@@ -142,6 +142,30 @@ class EnvReferenceDiffTests(unittest.TestCase):
         self.assertEqual(self.run_case(base, head), [("env-reference", SAMPLE, 2,
                                                     f"APS5_NEW_READ is read here but has no row in {DOC}")])
 
+    def test_wrapped_getenv_argument_change_updates_environment_rows(self):
+        read = 'auto value = std::getenv(\n    "%s");\n'
+        old = 'auto old = std::getenv(\n    "APS5_OLD_UNDOCUMENTED");\n'
+        base = {DOC: DOC_TEXT, SAMPLE: old + read % "APS5_GONE"}
+        head = {SAMPLE: old + read % "APS5_NEW_READ"}
+        missing = ("env-reference", SAMPLE, 3, f"APS5_NEW_READ is read here but has no row in {DOC}")
+        stale = ("env-reference", DOC, 0, "APS5_GONE has a row but the code no longer reads it")
+        self.assertEqual(self.run_case(base, head), [missing, stale])
+        self.assertEqual(self.run_case(base, {SAMPLE: old + "int unrelated;\n"}), [stale])
+        self.assertEqual(self.run_case({**base, "core/Other.cpp": read % "APS5_GONE"}, head), [missing])
+
+    def test_added_raw_string_example_is_not_an_environment_read(self):
+        base = {DOC: DOC_TEXT, SAMPLE: 'auto text = R"example(\n)example";\n'}
+        head = {SAMPLE: 'auto text = R"example(\nstd::getenv("APS5_EXAMPLE")\n)example";\n'
+                        '/* std::getenv(\n    "APS5_COMMENT"); */\n'}
+        self.assertEqual(self.run_case(base, head), [])
+
+    def test_wrapped_python_read_requires_documentation(self):
+        path = "tools/reader.py"
+        head = {path: 'import os\nvalue = os.getenv(\n    "ANYPS5_TOOL")\n'
+                      'example = """os.getenv(\n    "ANYPS5_EXAMPLE")"""\n'}
+        self.assertEqual(self.run_case({DOC: DOC_TEXT}, head), [
+            ("env-reference", path, 2, f"ANYPS5_TOOL is read here but has no row in {DOC}")])
+
     def test_a_new_switch_on_literal_is_reported_at_its_line(self):
         base = {DOC: DOC_TEXT, SAMPLE: "int unrelated;\n"}
         head = {SAMPLE: base[SAMPLE] + 'auto value = SwitchOn ("APS5_NEW_READ");\n'
