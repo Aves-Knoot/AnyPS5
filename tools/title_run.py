@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import pad_input
 import pad_timeline
+import run_report_summary
 import unwrap_self
 from audit_dump import comparison_path
 from package_release import native_auxiliary_runtimes, windows_runtime
@@ -345,12 +346,22 @@ def section(document, name):
     return value if isinstance(value, dict) else {}
 
 
-def read_report(path):
+def read_report_document(path):
     try:
         document = load_json(path.read_text(encoding="utf-8-sig"), path)
     except (OSError, ValueError):
         return None
     if not isinstance(document, dict) or document.get("format") != "anyps5-report":
+        return None
+    return document
+
+
+def read_report(path):
+    return report_summary(read_report_document(path))
+
+
+def report_summary(document):
+    if document is None:
         return None
     coverage, run, shaders = section(document, "coverage"), section(document, "run"), section(document, "shaders")
     missing, truncated = section(document, "missing"), section(document, "truncated")
@@ -365,12 +376,40 @@ def read_report(path):
             "truncated": {"functions": truncated.get("functions", 0), "unsupported": truncated.get("unsupported", 0)}}
 
 
+def copy_companions(work, run_dir, report):
+    if type(report.get("version")) is not int or report["version"] != 1:
+        return
+    run_id = section(report, "run").get("id")
+    if not isinstance(run_id, str) or not re.fullmatch("[0-9a-f]{32}", run_id):
+        return
+    recipe_path = work / "anyps5-recipe.json"
+    pad = work / "anyps5-pad.txt"
+    try:
+        if linked_path(recipe_path) or not recipe_path.is_file():
+            return
+        data = recipe_path.read_bytes()
+        recipe = load_json(data.decode("utf-8-sig"), recipe_path)
+        run_report_summary.validate_recipe(recipe)
+        if section(recipe, "run").get("id") != run_id:
+            return
+        with (run_dir / recipe_path.name).open("xb") as output:
+            output.write(data)
+        if section(recipe, "input").get("recording") == pad.name and not linked_path(pad) and pad.is_file():
+            with pad.open("rb") as source, (run_dir / pad.name).open("xb") as output:
+                shutil.copyfileobj(source, output)
+    except (OSError, ValueError):
+        return
+
+
 def take_report(work, run_dir):
     source = work / REPORT_FILE
-    if not source.is_file():
+    if linked_path(source) or not source.is_file():
         return None
     shutil.move(str(source), str(run_dir / REPORT_FILE))
-    return read_report(run_dir / REPORT_FILE)
+    document = read_report_document(run_dir / REPORT_FILE)
+    if document is not None:
+        copy_companions(work, run_dir, document)
+    return report_summary(document)
 
 
 def validate_comparison(document):

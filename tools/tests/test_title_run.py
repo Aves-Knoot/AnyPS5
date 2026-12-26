@@ -2838,6 +2838,69 @@ class ReportFileTests(unittest.TestCase):
             self.assertEqual(report["averageFps"], 30)
             self.assertFalse((work / title_run.REPORT_FILE).exists())
             self.assertTrue((run_dir / title_run.REPORT_FILE).is_file())
+
+    def test_take_report_retains_matching_companions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for run_id in ("a" * 32, "b" * 32):
+                run_dir = work / run_id
+                run_dir.mkdir()
+                run = {"id": run_id, "averageFps": 30}
+                self.write(work, title_run.REPORT_FILE, json.dumps({"format": "anyps5-report", "version": 1, "run": run}))
+                recipe = {"format": "anyps5-recipe", "version": 1, "run": {"id": run_id}, "input": {"recording": "anyps5-pad.txt"}}
+                self.write(work, "anyps5-recipe.json", json.dumps(recipe))
+                self.write(work, "anyps5-pad.txt", run_id)
+                self.assertEqual(title_run.take_report(work, run_dir)["averageFps"], 30)
+                self.assertEqual((work / "anyps5-pad.txt").read_text(), run_id)
+                self.assertTrue((work / "anyps5-recipe.json").is_file())
+            for run_id in ("a" * 32, "b" * 32):
+                run_dir = work / run_id
+                self.assertEqual(json.loads((run_dir / "anyps5-recipe.json").read_text())["run"]["id"], run_id)
+                self.assertEqual((run_dir / "anyps5-pad.txt").read_text(), run_id)
+
+    def test_take_report_ignores_stale_companions(self):
+        run = {"id": "a" * 32}
+        report = {"format": "anyps5-report", "version": 1, "run": run}
+        recipe = {"format": "anyps5-recipe", "version": 1, "run": run, "input": {"recording": "anyps5-pad.txt"}}
+        for candidate, keep_recipe in (({**recipe, "run": {"id": "b" * 32}}, False),
+                                       ({**recipe, "version": True}, False), ([], False),
+                                       ({**recipe, "input": {"recording": None}}, True),
+                                       ({**recipe, "input": {"recording": "other.txt"}}, True)):
+            with self.subTest(recipe=candidate), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                run_dir = work / "run"
+                run_dir.mkdir()
+                self.write(work, title_run.REPORT_FILE, json.dumps(report))
+                self.write(work, "anyps5-recipe.json", json.dumps(candidate))
+                self.write(work, "anyps5-pad.txt", "stale")
+                self.write(work, "other.txt", "private")
+                self.assertIsNotNone(title_run.take_report(work, run_dir))
+                self.assertEqual((run_dir / "anyps5-recipe.json").exists(), keep_recipe)
+                self.assertFalse((run_dir / "anyps5-pad.txt").exists())
+                self.assertFalse((run_dir / "other.txt").exists())
+
+    def test_take_report_preserves_native_companions(self):
+        run = {"id": "a" * 32}
+        report = {"format": "anyps5-report", "version": 1, "run": run}
+        recipe = {"format": "anyps5-recipe", "version": 1, "run": run, "input": {"recording": "anyps5-pad.txt"}}
+        for linked in ("anyps5-recipe.json", "anyps5-pad.txt"):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                run_dir = work / "run"
+                run_dir.mkdir()
+                self.write(work, title_run.REPORT_FILE, json.dumps(report))
+                self.write(work, "anyps5-recipe.json", json.dumps(recipe))
+                self.write(work, "anyps5-pad.txt", "private")
+                target = (work / linked).rename(work / "original")
+                try:
+                    (work / linked).symlink_to(target)
+                except (OSError, NotImplementedError) as error:
+                    self.skipTest(f"symlinks unavailable: {error}")
+                self.assertIsNotNone(title_run.take_report(work, run_dir))
+                self.assertFalse((run_dir / linked).exists())
+                self.assertFalse((run_dir / "anyps5-pad.txt").exists())
+                self.assertTrue((work / linked).is_symlink())
+
 class ModuleFileTests(unittest.TestCase):
     def test_is_module_recognises_the_elf_magic_only(self):
         with tempfile.TemporaryDirectory() as directory:
