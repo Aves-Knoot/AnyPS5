@@ -15,14 +15,18 @@ SECTION_ALIGNMENT = 0x1000
 LOAD_RVA = 0x10000
 
 
-def sections(pe):
+def section_offsets(pe):
     header = struct.unpack_from("<I", pe, 0x3c)[0]
     count = struct.unpack_from("<H", pe, header + 6)[0]
     optional = header + 24
     table = optional + struct.unpack_from("<H", pe, header + 20)[0]
+    return range(table, table + count * 40, 40)
+
+
+def sections(pe):
+    optional = struct.unpack_from("<I", pe, 0x3c)[0] + 24
     result = []
-    for index in range(count):
-        offset = table + index * 40
+    for offset in section_offsets(pe):
         name = pe[offset:offset + 8].rstrip(b"\0").decode()
         virtual_size, rva, raw_size, raw = struct.unpack_from("<IIII", pe, offset + 8)
         result.append((name, virtual_size, rva, raw_size, raw))
@@ -66,6 +70,7 @@ def main():
             executed = subprocess.run([str(output)], capture_output=True, text=True, timeout=20)
             assert executed.returncode == 42, f"exit code {executed.returncode:#x}"
         check_relocated_zero_fill(relinker, work)
+        check_scattered_relocations_windows(relinker, work)
         check_scattered_relocations_macos(relinker, work)
     print("Windows zero-filled memory tests passed")
 
@@ -97,18 +102,55 @@ def check_relocated_zero_fill(relinker, work):
         assert executed.returncode == 42, f"exit code {executed.returncode:#x}"
 
 
-def check_scattered_relocations_macos(relinker, work):
+def scattered_image(slots, memory_size):
     image = fixture()
-    file_size = struct.unpack_from("<Q", image, 64 + 32)[0]
-    memory_size = file_size + (1 << 20)
     struct.pack_into("<Q", image, 64 + 40, memory_size)
-    count = 40
-    for index in range(count):
-        struct.pack_into("<QQq", image, 0x700 + index * 24, file_size + index * 0x2000, 8, 0x210)
+    for index, slot in enumerate(slots):
+        struct.pack_into("<QQq", image, 0x700 + index * 24, slot, 8, 0x210)
     tags = image[0x400:0x500]
     for offset in range(0, len(tags), 16):
         if struct.unpack_from("<q", tags, offset)[0] == 8:
-            struct.pack_into("<Q", image, 0x400 + offset + 8, count * 24)
+            struct.pack_into("<Q", image, 0x400 + offset + 8, len(slots) * 24)
+    return image
+
+
+def check_scattered_relocations_windows(relinker, work):
+    slots = [0x2000 * index for index in range(1, 96)] + [BSS - SECTION_ALIGNMENT]
+    image = scattered_image(slots, SECTION_ALIGNMENT)
+    struct.pack_into("<H", image, 56, 3)
+    struct.pack_into("<I", image, 64 + 4, 5)
+    struct.pack_into("<IIQQQQQQ", image, 64 + 2 * 56, 1, 6, 0, SECTION_ALIGNMENT, SECTION_ALIGNMENT,
+                     0, BSS - SECTION_ALIGNMENT, SECTION_ALIGNMENT)
+    struct.pack_into("<i", image, 0x202, slots[0] - 0x206)
+    source = work / "scattered.elf"
+    source.write_bytes(image)
+    output = work / "scattered.exe"
+    result = subprocess.run([str(relinker), "--skip-sce-module", "--windows", str(source), str(output)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    pe = output.read_bytes()
+    table, image_size = sections(pe)
+    assert len(table) <= 96 and image_size >= LOAD_RVA + BSS
+    assert table[0][1:3] == (SECTION_ALIGNMENT, LOAD_RVA)
+    for offset, (name, _, rva, _, _) in zip(section_offsets(pe), table):
+        if LOAD_RVA <= rva < LOAD_RVA + BSS:
+            permissions = struct.unpack_from("<I", pe, offset + 36)[0] & 0xe0000000
+            assert permissions == (0x60000000 if rva == LOAD_RVA else 0xc0000000), (name, hex(permissions))
+    assert len(pe) < 1 << 20, f"{len(pe)} bytes for a sparse image"
+    base = struct.unpack_from("<Q", pe, struct.unpack_from("<I", pe, 0x3c)[0] + 24 + 24)[0]
+    for slot in slots:
+        rva = LOAD_RVA + slot
+        section = next(row for row in table if row[2] <= rva < row[2] + row[1])
+        _, _, start, raw_size, raw = section
+        assert rva + 8 <= start + raw_size, section
+        assert struct.unpack_from("<Q", pe, raw + rva - start)[0] == base + LOAD_RVA + 0x210
+    if os.name == "nt":
+        executed = subprocess.run([str(output)], capture_output=True, text=True, timeout=20)
+        assert executed.returncode == 42, f"exit code {executed.returncode:#x}"
+
+
+def check_scattered_relocations_macos(relinker, work):
+    image = scattered_image([0x1000 + index * 0x2000 for index in range(40)], 0x1000 + (1 << 20))
     source = work / "scattered.elf"
     source.write_bytes(image)
     output = work / "scattered.macho"
