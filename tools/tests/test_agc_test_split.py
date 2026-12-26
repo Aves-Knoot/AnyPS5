@@ -129,6 +129,19 @@ class SplitTextTests(unittest.TestCase):
         self.assertLess(lists.index("agc_add_default_test(${agcTest})"), include)
         self.assertLess(include, lists.index("get_directory_property(agcRegisteredTests TESTS)"))
 
+    def test_split_keeps_test_property_reads_after_registration(self):
+        for directory in ("", "DIRECTORY . "):
+            with self.subTest(directory=directory):
+                alpha = ALPHA + (f"    get_test_property(agc_alpha TIMEOUT {directory}alpha_timeout)\n"
+                                 '    message(STATUS "${alpha_timeout}")\n'
+                                 "    get_target_property(alpha_type agc_alpha_tests TYPE)\n"
+                                 '    message(STATUS "${alpha_type}")\n')
+                unrelated = '    message(STATUS "${TIMEOUT}")\n'
+                lists, fragments = agc_test_split.migrated(original(blocks=(alpha + unrelated, BETA)), EXECUTION)
+                self.assertIn(alpha, fragments["agc_alpha_tests"])
+                self.assertNotIn("alpha_timeout", lists)
+                self.assertIn(unrelated, lists)
+
     def test_split_keeps_comment_like_lines_inside_a_quoted_argument(self):
         text = ("add_test_executable(agc_alpha_tests tests/Alpha.cpp)\n"
                 "set_tests_properties(agc_alpha PROPERTIES PASS_REGULAR_EXPRESSION \"ok\n#done\")\n"
