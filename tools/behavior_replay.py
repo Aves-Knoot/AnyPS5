@@ -135,8 +135,11 @@ def identity(value, kind):
     return value[kind]
 
 
-def scalar(value):
-    if type(value) is not int or not -(1 << 31) <= value < (1 << 31):
+def scalar(value, *, unsigned=False):
+    if unsigned:
+        if type(value) is not int or not 0 <= value < (1 << 32):
+            raise ValueError("expected unsigned 32-bit value")
+    elif type(value) is not int or not -(1 << 31) <= value < (1 << 31):
         raise ValueError("expected signed 32-bit value")
     return str(value)
 
@@ -154,10 +157,11 @@ def generate_regression(rows):
         if name == "sceAudioOutInit" and not args:
             call = name + "()"
         elif name == "sceAudioOutOpen" and len(args) == 6:
-            call = name + "(" + ", ".join(map(scalar, args)) + ")"
+            values = [scalar(value, unsigned=i >= 3) for i, value in enumerate(args)]
+            call = name + "(" + ", ".join(values) + ")"
             if isinstance(result, dict):
                 key = identity(result, "$handle")
-                if key in handles or args[5] != 1 or not 1 <= args[3] <= 8192:
+                if key in handles or (args[5] & 0xFF) != 1 or not 1 <= args[3] <= 8192:
                     raise ValueError("duplicate port or unsupported format or grain")
                 port = f"port{count}"
                 handles[key] = port

@@ -151,6 +151,36 @@ class BehaviorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate port or unsupported format or grain"):
                 subject.generate_regression([dict(open_row, args=args)])
 
+    def test_generator_preserves_audio_open_parameter_bits(self):
+        handle = {"$handle": 1}
+        for param in (0x101, 0x80000001):
+            with self.subTest(param=param):
+                code = subject.generate_regression([
+                    dict(function="sceAudioOutOpen", args=[0, 0, 0, 512, 48000, param], result=handle),
+                    dict(function="sceAudioOutClose", args=[handle], result=0),
+                ])
+                self.assertIn(f"sceAudioOutOpen(0, 0, 0, 512, 48000, {param})", code)
+                self.assertIn("std::make_unique<std::int16_t[]>(1024)", code)
+
+        failed = dict(function="sceAudioOutOpen", args=[0, 0, 0, 512, 48000, 0xFFFFFFFF], result=-2144993273)
+        code = subject.generate_regression([failed])
+        self.assertIn("sceAudioOutOpen(0, 0, 0, 512, 48000, 4294967295) != -2144993273", code)
+        with self.assertRaisesRegex(ValueError, "unsupported format"):
+            subject.generate_regression([dict(failed, result=handle)])
+        with self.assertRaisesRegex(ValueError, "expected signed"):
+            subject.generate_regression([dict(failed, result=-(1 << 31) - 1)])
+
+        large = dict(failed, args=[0, 0, 0, 0xFFFFFFFF, 0x80000000, 0xFFFFFFFF])
+        self.assertIn("sceAudioOutOpen(0, 0, 0, 4294967295, 2147483648, 4294967295)",
+                      subject.generate_regression([large]))
+        for index in range(6):
+            invalid = (-(1 << 31) - 1, 1 << 31) if index < 3 else (-1, 1 << 32)
+            for value in invalid:
+                with self.subTest(index=index, value=value), self.assertRaisesRegex(ValueError, "32-bit"):
+                    args = failed["args"].copy()
+                    args[index] = value
+                    subject.generate_regression([dict(failed, args=args)])
+
     def test_generator_requires_tagged_handles_and_known_calls(self):
         with self.assertRaisesRegex(ValueError, "tag successful open handles"):
             subject.generate_regression([dict(function="sceAudioOutOpen", args=[1, 0, 0, 256, 48000, 1], result=7)])
