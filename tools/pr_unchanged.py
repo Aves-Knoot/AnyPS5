@@ -25,6 +25,7 @@ query($owner: String!, $name: String!, $base: String!, $baseRef: String!, $after
       pageInfo { hasNextPage endCursor }
       nodes {
         number
+        headRefOid
         labels(first: 50) { nodes { name } }
         potentialMergeCommit { tree { oid } parents(first: 2) { nodes { oid tree { oid } } } }
       }
@@ -69,7 +70,8 @@ def candidate(node):
     if not merge:
         return {"number": node["number"], "labels": labels, "base": None}
     parents = listed(merge.get("parents"))
-    if not parents or merge["tree"]["oid"] != parents[0]["tree"]["oid"]:
+    if (len(parents) != 2 or parents[1]["oid"] != node.get("headRefOid")
+            or merge["tree"]["oid"] != parents[0]["tree"]["oid"]):
         return {"number": node["number"], "labels": labels, "base": None}
     return {"number": node["number"], "labels": labels, "base": parents[0]["oid"]}
 
