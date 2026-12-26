@@ -137,7 +137,9 @@ def library_for_path(path, prx_root):
         relative = flavor(str(path)).relative_to(flavor(str(prx_root)))
     except ValueError:
         return path.parent.name
-    return relative.parts[0] if relative.parts else prx_root.name
+    if len(relative.parts) > 1:
+        return relative.parts[0]
+    return prx_root.resolve().name
 
 
 def scan_file(path, prx_root, repo_root):
