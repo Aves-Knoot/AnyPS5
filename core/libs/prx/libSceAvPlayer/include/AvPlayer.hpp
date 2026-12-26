@@ -49,6 +49,17 @@ constexpr std::uint32_t SyncModeNone = 1;
 
 constexpr std::int32_t NormalSpeed = 100;
 
+constexpr int FirstAudioSampleAtTarget(std::int64_t elapsedMicros, std::int64_t pts, int numerator, int denominator, int rate, int samples) {
+    constexpr std::int64_t microsPerSecond = 1000000;
+    if (elapsedMicros <= 0) return 0;
+    if (elapsedMicros > static_cast<std::int64_t>(samples) * microsPerSecond / rate + 1) return samples;
+    const auto ticks = pts % denominator * numerator % denominator;
+    const auto remainder = (ticks * microsPerSecond % denominator + denominator) % denominator;
+    const auto scaled = elapsedMicros * rate - remainder * rate / denominator;
+    const auto offset = (scaled + microsPerSecond - 1) / microsPerSecond;
+    return offset >= samples ? samples : static_cast<int>(offset);
+}
+
 class ISourceEvents {
 public:
     virtual ~ISourceEvents() = default;

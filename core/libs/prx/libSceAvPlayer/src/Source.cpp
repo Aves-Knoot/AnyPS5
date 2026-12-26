@@ -73,10 +73,15 @@ std::int64_t SourceStart(const AVFormatContext& format) {
     return format.start_time == AV_NOPTS_VALUE ? 0 : format.start_time;
 }
 
-std::uint64_t FrameMillis(const AVFormatContext& format, const AVFrame& frame, AVRational timeBase) {
+std::int64_t FramePts(const AVFrame& frame) {
     auto timestamp = frame.best_effort_timestamp;
     if (timestamp == AV_NOPTS_VALUE) timestamp = frame.pts;
     if (timestamp == AV_NOPTS_VALUE) timestamp = frame.pkt_dts;
+    return timestamp;
+}
+
+std::uint64_t FrameMillis(const AVFormatContext& format, const AVFrame& frame, AVRational timeBase) {
+    const auto timestamp = FramePts(frame);
     if (timestamp == AV_NOPTS_VALUE || timeBase.num <= 0 || timeBase.den <= 0) return 0;
     const auto micros = av_rescale_q(timestamp, timeBase, AVRational{1, AV_TIME_BASE});
     return ToMillis(av_sat_sub64(micros, SourceStart(format)), AVRational{1, AV_TIME_BASE});
@@ -839,10 +844,14 @@ private:
         resamplerRate = 0;
     }
 
-    void seek(std::uint64_t milliseconds) {
+    std::int64_t seekTarget(std::uint64_t milliseconds) const {
         const auto position = static_cast<std::int64_t>(std::min<std::uint64_t>(milliseconds, static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max() / 1000)) * 1000);
+        return av_sat_add64(SourceStart(*format), position);
+    }
+
+    void seek(std::uint64_t milliseconds) {
         const auto origin = SourceStart(*format);
-        const auto target = av_sat_add64(origin, position);
+        const auto target = seekTarget(milliseconds);
         if (avformat_seek_file(format, -1, std::numeric_limits<std::int64_t>::min(), target, target, 0) < 0) {
             avformat_seek_file(format, -1, std::numeric_limits<std::int64_t>::min(), origin, origin, 0);
         }
@@ -1212,11 +1221,17 @@ private:
             seamless = decoder.seamless;
         }
         int firstSample = 0;
-        if (skipBefore > timestamp) {
-            const auto elapsed = skipBefore - timestamp;
-            const auto rate = static_cast<std::uint64_t>(frame.sample_rate);
-            if (elapsed > static_cast<std::uint64_t>(frame.nb_samples) * 1000 / rate) return true;
-            firstSample = static_cast<int>((elapsed * rate + 999) / 1000);
+        if (skipBefore != 0 && skipBefore >= timestamp) {
+            const auto pts = FramePts(frame);
+            const auto base = format->streams[index]->time_base;
+            if (pts == AV_NOPTS_VALUE || base.num <= 0 || base.den <= 0) {
+                const auto elapsed = std::min<std::uint64_t>(skipBefore, std::numeric_limits<std::int64_t>::max() / 1000) * 1000;
+                firstSample = FirstAudioSampleAtTarget(static_cast<std::int64_t>(elapsed), 0, 1, 1, frame.sample_rate, frame.nb_samples);
+            } else {
+                const auto micros = av_rescale_q_rnd(pts, base, AVRational{1, AV_TIME_BASE}, AV_ROUND_DOWN);
+                const auto elapsed = av_sat_sub64(seekTarget(skipBefore), micros);
+                firstSample = FirstAudioSampleAtTarget(elapsed, pts, base.num, base.den, frame.sample_rate, frame.nb_samples);
+            }
             if (firstSample >= frame.nb_samples) return true;
         }
         if (!resampler || resamplerFormat != frame.format || resamplerRate != frame.sample_rate || av_channel_layout_compare(&resamplerLayout, &frame.ch_layout) != 0) {
@@ -1246,7 +1261,7 @@ private:
             std::memcpy(buffer, sampleBuffer.data() + static_cast<std::size_t>(offset) * static_cast<std::size_t>(channels), size);
             Frame chunk{buffer, {}, epoch, seamless};
             chunk.info.p_data = buffer;
-            chunk.info.timestamp = timestamp + static_cast<std::uint64_t>(offset) * 1000 / static_cast<std::uint64_t>(frame.sample_rate);
+            chunk.info.timestamp = std::max(skipBefore, timestamp + static_cast<std::uint64_t>(offset) * 1000 / static_cast<std::uint64_t>(frame.sample_rate));
             chunk.info.details.audio.channel_count = static_cast<std::uint16_t>(channels);
             chunk.info.details.audio.sample_rate = static_cast<std::uint32_t>(frame.sample_rate);
             chunk.info.details.audio.size = size;

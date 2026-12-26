@@ -1706,6 +1706,24 @@ void TestAutoStartKeepsStartedPlayback() {
     Check(startedByTitle, "auto-start won every race against the title's own start");
 }
 
+void TestAudioSeekSampleBoundary() {
+    const auto check = [](int pts, int originMicros, int targetMillis, int expectedFirst, int expectedCount) {
+        std::array<std::int16_t, 1024> ramp{};
+        for (int i = 0; i < 1024; ++i) ramp[i] = static_cast<std::int16_t>(pts + i);
+        const auto elapsed = originMicros + targetMillis * 1000 - pts * 1000000LL / SampleRate;
+        const int first = AvPlayer::FirstAudioSampleAtTarget(elapsed, pts, 1, SampleRate, SampleRate, 1024);
+        Check(1024 - first == expectedCount, "wrong sample count after an audio seek");
+        if (expectedCount != 0) Check(ramp[first] == expectedFirst, "wrong first sample after an audio seek");
+    };
+    check(1024, 0, 22, 1056, 992);
+    check(2048, 0, 43, 2064, 1008);
+    check(3072, 0, 64, 3072, 1024);
+    check(1504, 10000, 22, 1536, 992);
+    check(2048, 0, 64, 0, 0);
+    check(2048, 0, 65, 0, 0);
+    Check(AvPlayer::FirstAudioSampleAtTarget(1000, 0, 1, 1000, 44100, 1024) == 45, "fractional sample before the target");
+}
+
 void TestNonzeroMediaOrigin() {
     auto movie = WebmMovie;
     constexpr std::array<std::uint8_t, 9> clusterTimestamp{0x1f, 0x43, 0xb6, 0x75, 0x43, 0xca, 0xe7, 0x81, 0x00};
@@ -3215,6 +3233,7 @@ int main(int argc, char** argv) {
         TestHandedOutFramesStayIntact();
         TestPs5ExtendedInitLayout();
         TestAutoStartKeepsStartedPlayback();
+        TestAudioSeekSampleBoundary();
         TestNonzeroMediaOrigin();
         TestCoarseVideoTimeBaseOrigin();
         TestRestartAfterPausedJumpKeepsClockRunning();
