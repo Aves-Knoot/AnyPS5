@@ -35,6 +35,23 @@ ImeHostPad Pad(std::uint32_t buttons, std::uint8_t leftX = 128) {
     return pad;
 }
 
+void ImePadReleaseDoesNotAnswerModal(std::uint32_t button, std::size_t expected) {
+    Require(ModalDialogOpen_nid_postfix(YesNo(0, 1)), "open before IME pad capture");
+    ModalDialogPublishPad_nid_postfix(Pad(0));
+    ImeSetHostPadSink_nid_no_patch([](const ImeHostPad& pad) {
+        if (pad.buttons & (Circle | Cross)) ImeSetHostPadSink_nid_no_patch(nullptr);
+    });
+    ImePublishPad_nid_postfix(Pad(button));
+    Require(!ImeCapturesPad_nid_postfix(), "IME did not release the pad");
+    ModalDialogPublishPad_nid_postfix(Pad(button));
+    ModalDialogPublishPad_nid_postfix(Pad(button));
+    Require(ModalDialogCapturesInput_nid_postfix(), "held IME button answered the modal");
+    ModalDialogPublishPad_nid_postfix(Pad(0));
+    ModalDialogPublishPad_nid_postfix(Pad(button));
+    std::size_t chosen = ModalDialogNoButton;
+    Require(ModalDialogPoll_nid_postfix(chosen) == ModalDialogState::Answered && chosen == expected, "fresh press after IME release");
+}
+
 std::size_t Chosen(ModalDialogState expected) {
     std::size_t chosen = 7;
     Require(ModalDialogPoll_nid_postfix(chosen) == expected, "unexpected state");
@@ -120,6 +137,9 @@ int main() {
     ModalDialogPublishPad_nid_postfix(Pad(0));
     ModalDialogPublishPad_nid_postfix(Pad(Cross));
     Require(Chosen(ModalDialogState::Answered) == 0, "Cross did not confirm the focused button");
+
+    ImePadReleaseDoesNotAnswerModal(Circle, 1);
+    ImePadReleaseDoesNotAnswerModal(Cross, 0);
 
     Require(ModalDialogOpen_nid_postfix(YesNo(0, 1)), "reopen refused before the IME check");
     ImeSetHostTextSink_nid_no_patch(&IgnoreText);
