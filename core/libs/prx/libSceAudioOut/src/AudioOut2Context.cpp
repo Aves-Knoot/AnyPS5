@@ -182,6 +182,7 @@ static SDL_AudioDeviceID OpenDevice(AudioOut2Context& context) {
     }
     context.defaultOutput = requested != nullptr && name == requested ? std::string() : name;
     context.nextDefaultOutputCheck = Clock::now() + DEFAULT_OUTPUT_CHECK;
+    context.hostGain = HostGainRamp(AUDIO_OUT2_SAMPLE_RATE / 100, HostVolumeGain_nid_no_patch());
     SDL_PauseAudioDevice(device, 0);
     AUDIOOUT2_TRACE("SDL device %u opened: %d Hz, format 0x%x, %u channels, %u samples\n", device, obtained.freq, obtained.format, obtained.channels, obtained.samples);
     return device;

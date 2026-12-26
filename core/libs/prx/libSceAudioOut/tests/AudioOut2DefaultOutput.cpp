@@ -2,6 +2,7 @@
 #include "SDL.h"
 #include "prx/libSceAudioOut/include/AudioOutSdl.hpp"
 #include "prx/libSceAudioOut/src/AudioOut2Internal.hpp"
+#include "prx/libScePad/include/HostVolumeControl.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -257,19 +258,25 @@ int main() {
 #endif
         Require(sceAudioOut2Initialize() == 0, "AudioOut2 did not initialize");
         CheckOutputThatAppearsLater();
+        HostVolumeConfigure_nid_no_patch("50", nullptr);
         AudioOut2ContextParam params{};
         Require(sceAudioOut2ContextResetParam(&params) == 0, "the context parameters were not reset");
         params.queue_depth = 64;
         AudioOut2ContextHandle context = 0;
         Require(sceAudioOut2ContextCreate(&params, nullptr, 0, &context) == 0, "the context was not created");
         Require(opened == 1 && openedName == "Main speakers", "the context did not open the default output by name");
+        const auto& state = *reinterpret_cast<AudioOut2Context*>(context);
+        Require(state.hostGain.Current() == HostVolumeGain_nid_no_patch(), "the output did not start at the configured host volume");
         const auto createdAt = lastOpen;
+        Require(HostVolumeApply_nid_no_patch(HostVolumeCommand::ToggleMute, nullptr), "the host output was not muted");
         defaultName = "Headset";
         Require(sceAudioOut2ContextPush(context, 0) == 0, "a push right after the context was created failed");
         Require(opened == 1 || (SecondPassedSince(createdAt) && opened == 2 && closed == 1), "the default output was checked again within a second");
         std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         Require(sceAudioOut2ContextPush(context, 0) == 0, "a push after the host changed its default output failed");
         Require(opened == 2 && closed == 1 && openedName == "Headset", "the context did not follow the new default output");
+        Require(state.hostGain.Current() == 0, "the replacement output did not start muted");
+        HostVolumeConfigure_nid_no_patch(nullptr, nullptr);
         unplugged = true;
         Require(sceAudioOut2ContextPush(context, 0) == 0, "a push after the output went away failed");
         Require(opened == 3 && closed == 2, "the context did not reopen a stopped output");
