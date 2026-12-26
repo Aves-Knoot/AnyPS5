@@ -9,6 +9,7 @@ do not give shader identity. Overlap measures wall time, not causation.
 
 import argparse
 import bisect
+import decimal
 import errno
 import io
 import json
@@ -76,7 +77,8 @@ def analyze_stutter(trace, budget, jobs=(), report=None):
                 categories[name] = category(name)
             kind = categories[name]
             if kind:
-                record(ts, ts + dur, kind)
+                end = decimal.Decimal(str(ts)) + decimal.Decimal(str(dur))
+                record(ts, float(end), kind)
     misses = Counter()
     queue = []
     hits = 0
