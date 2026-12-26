@@ -21,6 +21,7 @@ CPU_TYPE_X86_64 = 0x01000007
 MH_EXECUTE = 2
 MH_PIE = 0x200000
 LC_SEGMENT_64 = 0x19
+LC_UUID = 0x1B
 LC_LOAD_DYLIB = 0xC
 LC_RPATH = 0x8000001C
 LC_DYLD_INFO_ONLY = 0x80000022
@@ -43,6 +44,7 @@ class MachO:
         self.sections = {}
         self.dylibs = []
         self.rpaths = []
+        self.uuid = None
         self.entryoff = None
         self.dyld_info = None
         offset = 32
@@ -60,6 +62,8 @@ class MachO:
             elif cmd in (LC_LOAD_DYLIB, LC_RPATH):
                 text = data[offset + struct.unpack_from("<I", data, offset + 8)[0]:offset + size].split(b"\0")[0].decode()
                 (self.dylibs if cmd == LC_LOAD_DYLIB else self.rpaths).append(text)
+            elif cmd == LC_UUID:
+                self.uuid = data[offset + 8:offset + size]
             elif cmd == LC_MAIN:
                 self.entryoff = struct.unpack_from("<Q", data, offset + 8)[0]
             elif cmd == LC_DYLD_INFO_ONLY:
@@ -208,12 +212,31 @@ def check_options(relinker, directory):
     check(not lazy.exists(), "--macos with --lazy-binding created an output")
 
 
+def check_load_command_uuid(relinker, source):
+    output = source.with_suffix("")
+    guest = source.parent / "app0/sce_module/module.prx.guest.prx"
+    identities = {output: [], guest: []}
+    for name in ("first", "other", "first"):
+        result = subprocess.run([str(relinker), "--macos", "--rpath", f"$ORIGIN/{name}", str(source), str(output)],
+                                capture_output=True, text=True, timeout=20)
+        check(result.returncode == 0, f"UUID: {result.stdout}{result.stderr}")
+        for path, origin in ((output, "@executable_path"), (guest, "@loader_path/../..")):
+            image = MachO(path.read_bytes())
+            check(image.rpaths == [f"{origin}/{name}"], f"{path.name}: run paths {image.rpaths}")
+            check(image.uuid and len(image.uuid) == 16, f"{path.name}: missing or malformed LC_UUID")
+            identities[path].append(image.uuid)
+    for path, (first, other, repeat) in identities.items():
+        check(first != other, f"{path.name}: changed LC_RPATH retained the same UUID")
+        check(first == repeat, f"{path.name}: identical input produced different UUIDs")
+
+
 def check_runpath_lists(relinker, directory):
     source = Path(directory) / "runpaths.elf"
     source.write_bytes(bytes(import_fixture()))
     modules = Path(directory) / "sce_module"
     modules.mkdir()
     (modules / "module.prx").write_bytes(module_with_symbol(True))
+    check_load_command_uuid(relinker, source)
     for index, (configured, expected) in enumerate((
             ("$ORIGIN/first:$ORIGIN/second", ["@executable_path/first", "@executable_path/second"]),
             ("$ORIGIN:$ORIGIN/libs:$ORIGIN", ["@executable_path", "@executable_path/libs", "@executable_path"]),
