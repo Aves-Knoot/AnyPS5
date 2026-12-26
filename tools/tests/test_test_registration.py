@@ -1134,10 +1134,14 @@ class ScriptClassSelectionTests(unittest.TestCase):
             "tools/tests/test_a.py": self.CASES}), {"tools/tests/test_a.py": ["BTests"]})
 
     def test_unreachable_selector_does_not_cover_a_class(self):
-        self.assertEqual(self.unselected({
-            "CMakeLists.txt": f"if(NO)\nadd_test(NAME b COMMAND python {self.SCRIPT} BTests)\n"
-                              f"else()\nadd_test(NAME a COMMAND python {self.SCRIPT} ATests)\nendif()\n",
-            "tools/tests/test_a.py": self.CASES}), {"tools/tests/test_a.py": ["BTests"]})
+        for cmake in (f"if(NO)\nadd_test(NAME b COMMAND python {self.SCRIPT} BTests)\n"
+                      f"else()\nadd_test(NAME a COMMAND python {self.SCRIPT} ATests)\nendif()\n",
+                      "set(sel ATests)\nif(FALSE)\nset(sel BTests)\nendif()\n"
+                      f"add_test(NAME a COMMAND python {self.SCRIPT} ATests)\n"
+                      f"add_test(NAME b COMMAND python {self.SCRIPT} ${{sel}})\n"):
+            with self.subTest(cmake=cmake):
+                self.assertEqual(self.unselected({"CMakeLists.txt": cmake, "tools/tests/test_a.py": self.CASES}),
+                                 {"tools/tests/test_a.py": ["BTests"]})
 
     def test_naming_every_class_or_running_the_whole_script_is_clean(self):
         for cmake in (f"add_test(NAME a COMMAND python {self.SCRIPT} ATests)\nadd_test(NAME b COMMAND python {self.SCRIPT} BTests)\n",
