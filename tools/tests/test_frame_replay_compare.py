@@ -607,6 +607,38 @@ class RunnerTests(ReplayFixture):
         self.assertEqual(report["runs"][0]["assessment"]["issues"], [])
         self.assertEqual(report["observations"]["baseline"]["healthy_trials"], 2)
 
+    def test_offline_report_rejects_missing_process_returncode(self):
+        self.recipe.update(warmups=0, trials=1)
+        bundle = self.root / "evidence"
+        self.assertTrue(self.run_comparison(bundle)["complete"])
+        comparison = runner._read_json(bundle / "comparison.json")
+        metadata = runner._read_json(bundle / "report.json")
+        run = comparison["runs"][0]
+        process_path = bundle / run["path"] / "process.json"
+        process = runner._read_json(process_path)
+        del process["returncode"]
+        runner._write_json(process_path, process)
+
+        for saved_code in (True, False):
+            with self.subTest(saved_code=saved_code):
+                if not saved_code:
+                    del run["returncode"]
+                    runner._write_json(bundle / "comparison.json", comparison)
+                metadata["artifacts"] = runner.evidence.replay_tree_manifest(
+                    bundle, exclude=("report.json", "report.md"))
+                runner._write_json(bundle / "report.json", metadata)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(runner.main(["report", str(bundle), "--json"]), 2)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn("invalid process return code", stderr.getvalue())
+
+        runner._write_json(process_path, {**process, "returncode": None})
+        metadata["artifacts"] = runner.evidence.replay_tree_manifest(bundle, exclude=("report.json", "report.md"))
+        runner._write_json(bundle / "report.json", metadata)
+        report = runner._offline_report(bundle)
+        self.assertIn("process exit None", report["runs"][0]["assessment"]["issues"])
+
     def test_offline_complete_report_requires_all_planned_runs(self):
         bundle = self.root / "evidence"
         self.assertTrue(self.run_comparison(bundle)["complete"])
