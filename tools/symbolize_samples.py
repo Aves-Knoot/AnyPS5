@@ -41,8 +41,9 @@ sample total and lists the largest absolute percentage-point changes. It matches
 and symbol. Use the same workload and sampler settings for both captures. The files do not establish
 equal capture durations or workloads. Process-thread files retain only the hottest addresses per thread,
 so a zero means a symbol has no recorded count in that capture. Unlisted self counts are leaf samples
-omitted from the address rows. Unresolved inclusive counts samples with an unresolved frame in stack
-captures, and unresolved address occurrences in address captures."""
+omitted from the address rows or samples without a recorded stack. For collapsed captures without a
+sampler total, the report uses the sum of stack counts. Unresolved inclusive counts samples with an
+unresolved frame in stack captures, and unresolved address occurrences in address captures."""
 
 IMAGE_SCN_CNT_CODE = 0x20
 IMAGE_SYM_CLASS_EXTERNAL = 2
@@ -383,7 +384,7 @@ class Samples:
         self.unheaded_addresses = False
 
 
-def load(path, thread=None):
+def load(path, thread=None, *, comparison=False):
     lines = Path(path).read_text(encoding="utf-8-sig").split("\n")
     samples = Samples()
     samples.headers = read_headers(lines, path)
@@ -396,6 +397,15 @@ def load(path, thread=None):
 
     for number, line in enumerate(lines, 1):
         parts = line.split()
+        if comparison and len(parts) >= 2 and parts[0] == "#" and parts[1].startswith("samples="):
+            record_format("collapsed", number)
+            count = parts[1][len("samples="):]
+            if not is_ascii_digits(count):
+                raise ValueError(f"{path}:{number}: expected '# samples=<n>'")
+            if "collapsed" in samples.total:
+                raise ValueError(f"{path}:{number}: duplicate collapsed sample total")
+            samples.total["collapsed"] = int(count)
+            continue
         if len(parts) == 3 and parts[0] == "#" and parts[2] == "samples":
             if not is_ascii_digits(parts[1]):
                 raise ValueError(f"{path}:{number}: expected '# <n> samples'")
@@ -540,10 +550,10 @@ def json_report(symbolizer, samples, top):
 
 
 def comparison_capture(path, libs, label):
-    samples = load(path)
+    samples = load(path, comparison=True)
     if samples.capture_format == "collapsed":
         kind = "collapsed"
-        total = sum(samples.stacks.values())
+        total = samples.total.get("collapsed", sum(samples.stacks.values()))
     elif samples.threads:
         if "samples" in samples.total or samples.unheaded_addresses:
             raise ValueError(f"{path}: mixes single-thread and process-thread address records")

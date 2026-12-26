@@ -2050,6 +2050,35 @@ class CompareCapturesTests(unittest.TestCase):
         self.assertIn("candidate", result.stderr)
         self.assertIn("timestamp", result.stderr)
 
+    def test_collapsed_comparison_uses_sampler_total(self):
+        header = "# samples=10 depth=64 truncated=0 suspended_us_mean=1.0 suspended_us_max=2.0\n"
+        baseline = header + f"# module worker.dll {SIZE_OF_IMAGE:#x} {TIMESTAMP:#x}\nworker.dll+0x1011 5\n"
+        candidate = (
+            "# samples=5 depth=64 truncated=0\n"
+            f"# module worker.dll {SIZE_OF_IMAGE:#x} {TIMESTAMP + 1:#x}\n"
+            "worker.dll+0x1011 5\n"
+        )
+        result = self.compare(baseline, candidate, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["baseline"], {
+            "samples": 10, "unresolved_self": 0, "unresolved_inclusive": 0, "unlisted_self": 5,
+        })
+        self.assertEqual(report["self"], report["inclusive"])
+        self.assertEqual(report["self"][0]["baseline_percent"], 50)
+        self.assertEqual(report["self"][0]["candidate_percent"], 100)
+        self.assertEqual(report["self"][0]["delta_percentage_points"], 50)
+        text = self.compare(baseline, candidate)
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("unlisted self 5", text.stdout)
+        self.assertIn("+50.0 pp", text.stdout)
+
+        empty = self.compare(baseline, header, "--json")
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        report = json.loads(empty.stdout)
+        self.assertEqual(report["candidate"]["unlisted_self"], 10)
+        self.assertEqual(report["self"][0]["delta_percentage_points"], -50)
+
     def test_process_comparison_uses_reported_thread_totals(self):
         baseline = (
             f"# module worker.dll {SIZE_OF_IMAGE:#x} {TIMESTAMP:#x}\n"
@@ -2116,6 +2145,10 @@ class CompareCapturesTests(unittest.TestCase):
         process = "thread 2 samples 5\nworker.dll 0x1010 1 1\n"
         cases = [
             (collapsed, single, "capture kinds differ"),
+            (collapsed, "# samples=1 depth=64 truncated=0\nworker.dll+0x1010 2\n", "self counts exceed"),
+            (collapsed, "# samples=0\n" + collapsed, "a positive sample total"),
+            (collapsed, "# samples=-1\n" + collapsed, "expected '# samples="),
+            (collapsed, "# samples=1\n# samples=2\n" + collapsed, "duplicate collapsed"),
             (single, process, "capture kinds differ"),
             (single, "worker.dll 0x1010 1 1\n", "a positive sample total"),
             (single, "# 0 samples\nworker.dll 0x1010 0 0\n", "a positive sample total"),
