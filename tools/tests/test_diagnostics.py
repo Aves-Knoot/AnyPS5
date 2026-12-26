@@ -681,6 +681,27 @@ summary['trace'] = f"aps5-trace-native123-{pid}.json.gz"
         result = engine.bounded({"a/b": [1, 2], "a": {"b": [1, 2, 3]}}, 1)
         self.assertEqual(result["omitted"], {"/a~1b": 1, "/a/b": 2})
 
+    def test_audio_records_after_carriage_return(self):
+        log = self.folder / "audio.log"
+        drain = "[audioout] port 1: device 3 did not drain in 200 ms; discarded 42 queued bytes (stall 1)"
+        reopen = ("[audioout] port 2: the host device did not reopen (busy); "
+                  "using virtual output until the retry in 2000 ms (failure 1)")
+        log.write_bytes(f"loading 20%\r{drain}\r{reopen}\r\n".encode())
+        result = self.cli("analyze", log)
+        self.assertEqual(len(result["findings"]), 2)
+        self.assertEqual(result["artifacts"][0]["audio"], {
+            "did not drain": {"first_line": 1, "example": drain, "lines": 1},
+            "did not reopen": {"first_line": 1, "example": reopen, "lines": 1},
+        })
+
+        log.write_bytes((f"{drain}\r\nprogress\rquoted {drain}\r{reopen}\r[memory] map anon 0x1000+0x10 prot=0x3\n"
+                         "[audioout] port 3: type 0, 256 samples at 48000 Hz, format 1, device 3\rdid not drain\n").encode())
+        item = self.cli("analyze", log)["artifacts"][0]
+        self.assertEqual(item["memory"]["events"][0]["line"], 2)
+        self.assertEqual(item["audio"]["did not drain"]["lines"], 1)
+        self.assertEqual(item["audio"]["did not reopen"]["first_line"], 2)
+        self.assertEqual(item["audio"]["samples at"]["lines"], 1)
+
     def test_audio_graph(self):
         log = self.folder / "audio.log"
         log.write_text("[audioout] port 1: device 3 did not drain in 200 ms\n" * 2)
