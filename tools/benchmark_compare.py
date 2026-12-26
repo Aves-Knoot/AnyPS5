@@ -243,6 +243,8 @@ def summarize_benchmark(loaded, intervals=None):
     rows = []
     for index, interval in enumerate(selected, start):
         current = benchmark_metrics([interval])
+        if metrics["frames"] and not current["frames"]:
+            raise ValueError(f"selected interval {index} has no recorded frames")
         raw_seconds = sum(interval["frame_us"]) / 1e6
         tolerance = (len(interval["frame_us"]) + 2000) / 1e6
         if current["frames"] and not current["saturated_frames"] and abs(raw_seconds - current["elapsed_s"]) > tolerance:
