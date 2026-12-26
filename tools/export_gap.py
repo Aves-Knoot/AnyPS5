@@ -236,7 +236,7 @@ def parse_export_table(path):
         if token.start() < directive_end or token.group("comment") is not None:
             continue
         if (token.group("code") is not None and token.group() == "#"
-                and not text[text.rfind("\n", 0, token.start()) + 1:token.start()].strip()):
+                and (not tokens or text.find("\n", tokens[-1].end(), token.start()) >= 0)):
             end = text.find("\n", token.end())
             directive_end = len(text) if end < 0 else end
             continue
