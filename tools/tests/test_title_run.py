@@ -1496,6 +1496,43 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (work / "input").iterdir()), ["eboot.elf", "sce_module"])
         self.assertEqual(sorted(path.name for path in (work / "input/sce_module").iterdir()), ["libc.prx"])
 
+    def test_relink_failure_records_process_status(self):
+        games = self.root / "games"
+        out = self.root / "out"
+        for title_id in ("PPSA00001", "PPSA00002"):
+            package(games / title_id, title_id)
+        messages = iter(["", "FAIL: invalid input"])
+
+        def convert(command, stdout, **kwargs):
+            stdout.write(next(messages))
+            return subprocess.CompletedProcess(command, 2)
+
+        with patch.object(title_run.subprocess, "run", side_effect=convert), \
+                patch.object(title_run, "host_is_intel", return_value=False), patch("sys.stdout"), \
+                patch.object(title_run, "git", side_effect=lambda root, *args: "abc1234" if args[0] == "rev-parse" else ""):
+            title_run.main(["--games", str(games), "--out", str(out), "--runs", "1", "PPSA00001", "PPSA00002"])
+
+        [report] = out.glob("*/summary.json")
+        titles = json.loads(report.read_text(encoding="utf-8"))["titles"]
+        for title_id, expected in (("PPSA00001", "Relinker exited with status 2"), ("PPSA00002", "FAIL: invalid input")):
+            with self.subTest(title=title_id):
+                [run] = titles[title_id]["runs"]
+                self.assertEqual(run["outcome"], "relink-failed")
+                self.assertIsNone(run["exit_code"])
+                self.assertEqual(run["first_error"], expected)
+                log = (report.parent / title_id / "relink.log").read_text(encoding="utf-8")
+                self.assertEqual(log.splitlines()[-1], "Relinker exited with status 2")
+
+    @unittest.skipUnless(os.name == "posix", "negative return codes denote signals on POSIX")
+    def test_failed_relink_retry_reports_signal(self):
+        report = "Needed module not converted: libTop.prx at top.prx; add --module-dir .\n"
+        executable, commands, _, work = self.prepare_with_relinker_report(report, second=-9)
+        self.assertIsNone(executable)
+        self.assertEqual(len(commands), 2)
+        log = (work / "relink.log").read_text(encoding="utf-8")
+        self.assertIn("Converted modules: 2", log)
+        self.assertEqual(title_run.first_error(log) or title_run.last_line(log), "Relinker terminated by signal 9")
+
     def test_prepare_reports_a_failed_second_conversion(self):
         report = "Needed module not converted: libTop.prx at top.prx; add --module-dir .\n"
         executable, commands, staged, work = self.prepare_with_relinker_report(report, second=1)
