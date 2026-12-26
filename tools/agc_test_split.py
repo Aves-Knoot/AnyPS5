@@ -37,7 +37,7 @@ CONTROL = {"if", "elseif", "else", "endif", "foreach", "endforeach", "while", "e
            "math", "option", "include", "get_filename_component", "add_custom_command", "add_subdirectory", "cmake_path",
            "set_source_files_properties", "separate_arguments"}
 SETTERS = {"set", "unset", "option", "list", "string", "math", "file", "get_filename_component", "get_target_property",
-           "get_test_property", "get_directory_property", "get_property", "cmake_path", "separate_arguments", "foreach"}
+           "get_directory_property", "get_property", "cmake_path", "separate_arguments", "foreach"}
 LIST_READERS = {"APPEND", "PREPEND", "INSERT", "REMOVE_ITEM", "REMOVE_AT", "REMOVE_DUPLICATES", "FILTER", "SORT", "REVERSE",
                 "TRANSFORM", "POP_BACK", "POP_FRONT", "GET", "LENGTH", "FIND", "JOIN"}
 HELPERS = {
@@ -478,8 +478,12 @@ def facts_of(atom):
             subject(facts, until(arguments, {"PROPERTIES", "DIRECTORY"}), "test")
         elif name == "set_property" and len(arguments) > 1 and arguments[0] in ("TARGET", "TEST"):
             subject(facts, until(arguments[1:], {"PROPERTY", "APPEND", "APPEND_STRING", "DIRECTORY"}), arguments[0].lower())
-        elif name in ("get_target_property", "get_test_property") and len(arguments) > 1:
-            subject(facts, arguments[1:2], "target" if name == "get_target_property" else "test")
+        elif name == "get_target_property" and len(arguments) > 1:
+            subject(facts, arguments[1:2], "target")
+        elif name == "get_test_property" and len(arguments) >= 3:
+            subject(facts, arguments[:1], "test")
+            if IDENT.fullmatch(arguments[-1]):
+                facts.defines.add(arguments[-1])
         elif name == "get_directory_property" and "TESTS" in arguments:
             facts.reads_all_tests = True
         elif name not in CONTROL and name not in HELPERS and arguments and UNIT.fullmatch(arguments[0]):
