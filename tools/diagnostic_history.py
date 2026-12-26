@@ -7,6 +7,7 @@ import stat
 import zlib
 
 import diagnostic_engine as engine
+import run_report_summary as reports
 
 
 def source_links(library, name, cache):
@@ -41,6 +42,9 @@ def snapshot(path, data):
     digest = hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
     item = {"id": engine.identifier(path.name), "artifact": path.name, "quality": {"warnings": []}, "findings": []}
     engine.run_data(item, data)
+    if "functions" not in data["missing"]:
+        raise ValueError("report field 'missing.functions' is required")
+    reports.triage_count(data["truncated"].get("functions"), "truncated.functions")
     title = data["game"].get("titleId")
     run_id = data["run"].get("id")
     if any(value is not None and not isinstance(value, str) for value in (title, run_id)):

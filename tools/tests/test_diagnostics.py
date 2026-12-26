@@ -554,6 +554,25 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(history.source_links("libTest", "testCall", {})["declaration"],
                              "core/libs/prx/libTest/Export.cpp:1")
 
+    def test_history_missing_function_coverage(self):
+        first = self.report_file(1)
+        second = self.report_file(2, missing=False)
+        step = self.cli("history", first, second)["transitions"][0]
+        self.assertTrue(any(subject.startswith("missing/") for subject in step["no_longer_observed"]))
+        original = second.read_text()
+        for section in ("missing", "truncated"):
+            with self.subTest(section=section):
+                data = json.loads(original)
+                del data[section]["functions"]
+                second.write_text(json.dumps(data))
+                history = self.cli("history", first, second, code=3)
+                self.assertNotIn("transitions", history)
+                self.assertIn(f"{section}.functions", history["errors"][0]["message"])
+                aggregate = self.cli("aggregate", self.folder, code=7)
+                self.assertEqual(aggregate["runs"], 1)
+                self.assertEqual(len(aggregate["errors"]), 1)
+                self.assertIn(f"{section}.functions", aggregate["errors"][0])
+
     def test_compare_series(self):
         first, second, third = self.report_file(1), self.report_file(2, missing=False), self.report_file(3)
         steps = self.cli("history", first, second, third)["transitions"]
