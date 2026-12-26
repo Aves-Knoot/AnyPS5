@@ -172,10 +172,17 @@ def compare_series(options):
     if len({run["run_key"] for run in runs}) != len(runs):
         raise ValueError("repeated run ID in history")
     seen = set()
+    labels = {}
     transitions = []
     previous = None
     for index, run in enumerate(runs):
-        current = {f["category"] + "/" + f["subject"] for f in run.pop("findings")}
+        current = set()
+        for finding in run.pop("findings"):
+            category = finding["category"]
+            key = category + "/" + finding["subject"]
+            if options.sanitize:
+                key = labels.setdefault(key, f"{category}-{len(labels) + 1}")
+            current.add(key)
         if previous is not None:
             before = runs[index - 1]
             reasons = []

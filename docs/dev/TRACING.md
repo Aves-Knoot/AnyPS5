@@ -462,6 +462,8 @@ where the archive was created. Check that revision before relying on a line numb
 
 Run `python tools/diagnostics.py history before.json middle.json after.json` with distinct runs of one title
 in time order. The transitions record first observations, persistent findings and findings seen again.
+With `--sanitize`, labels such as `missing-2` and `stop-1` identify the same finding across transitions
+within one history only. Do not compare the numbers between histories.
 A change in stage or content version, missing coverage or a partial report makes disappearances uncertain.
 Check the scene, build and settings before concluding a regression or fix.
 

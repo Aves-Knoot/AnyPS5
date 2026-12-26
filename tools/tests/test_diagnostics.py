@@ -428,6 +428,35 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(len(self.cli("findings", path, "--severity", "high")["findings"]), 1)
         self.assertTrue(self.cli("compare", FIXTURES / "stop-none.json", path)["comparisons"][0]["new"])
 
+    def test_sanitized_history_preserves_transition_subjects(self):
+        first, second, third = self.report_file(1), self.report_file(2), self.report_file(3)
+        data = json.loads(second.read_text())
+        data["missing"]["functions"][0]["name"] = "sceOther"
+        second.write_text(json.dumps(data))
+        last = self.report_file(4, missing=False, partial=True)
+        steps = self.cli("history", first, second, third, last, "--sanitize", code=7)["transitions"]
+        original, = steps[0]["no_longer_observed"]
+        replacement, = steps[0]["first_observed"]
+        stop, = steps[0]["persistent"]
+        self.assertRegex(original, r"^missing-[0-9]+$")
+        self.assertRegex(replacement, r"^missing-[0-9]+$")
+        self.assertRegex(stop, r"^stop-[0-9]+$")
+        self.assertNotEqual(original, replacement)
+        self.assertEqual(steps[1]["seen_again"], [original])
+        self.assertEqual(steps[1]["no_longer_observed"], [replacement])
+        self.assertEqual(steps[2]["unconfirmed"], [original, stop])
+
+        names = ("/home/private/file", "token=private", "private.txt", "sceReadghp_private", "sceToken_private")
+        data["missing"]["functions"] = [{"name": name, "calls": 1} for name in names]
+        data["stop"]["kind"] = "private"
+        second.write_text(json.dumps(data))
+        clean = self.cli("history", first, second, "--sanitize")
+        self.assertNotIn("private", json.dumps(clean))
+        self.assertEqual(len(set(clean["transitions"][0]["first_observed"])), len(names) + 1)
+        row = {"persistent": ["missing/?!sceToken_private", 1], "limitations": ["missing/private"]}
+        sanitized = engine.sanitize({"transitions": [row], "extra": {"transitions": [row]}})
+        self.assertNotIn("private", json.dumps(sanitized))
+
     def test_sanitized_comparison_names_its_findings(self):
         for name, subject in (("stop-crash.json", "stop/crash"),
                               ("stop-missing-function.json", "missing/libSceNpTrophy!sceNpTrophyCreateContext")):
