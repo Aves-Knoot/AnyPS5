@@ -387,7 +387,13 @@ def compare_benchmark_runs(path, require_matching_context=False):
             if "sha256" in attempt and source["sha256"] != attempt["sha256"].lower():
                 raise ValueError(f"{attempt['id']}: SHA-256 does not match original capture bytes")
             identity = source["_identity"]
-            canonical = json.dumps(loaded["data"], sort_keys=True, separators=(",", ":"))
+            intervals = [interval.copy() for interval in loaded["data"]["intervals"]]
+            for interval in intervals:
+                for field in ("start_s", "end_s", "gpu_busy_ms"):
+                    value = interval[field]
+                    if isinstance(value, float) and value.is_integer():
+                        interval[field] = int(value)
+            canonical = json.dumps(dict(loaded["data"], intervals=intervals), sort_keys=True, separators=(",", ":"))
             capture_hash = hashlib.sha256(canonical.encode("ascii")).digest()
             if identity in seen_files or capture_hash in seen_captures:
                 raise ValueError(f"{attempt['id']}: duplicate capture evidence cannot count as another run")

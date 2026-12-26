@@ -488,6 +488,19 @@ class BenchmarkCompareTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "duplicate capture evidence"):
                             benchmark_compare.compare_benchmark_runs(manifest)
 
+        interval = capture["intervals"][0]
+        for field, value in (("start_s", 0.0), ("start_s", -0.0), ("end_s", 1.0), ("gpu_busy_ms", 20.0)):
+            with self.subTest(field=field, value=value):
+                changed = dict(capture, intervals=[{**interval, field: value}])
+                self.write_capture(second.name, changed)
+                with self.assertRaisesRegex(ValueError, "duplicate capture evidence"):
+                    benchmark_compare.compare_benchmark_runs(manifest, require_matching_context=True)
+
+        interval["gpu_busy_ms"] = 20.001
+        self.write_capture(second.name, capture)
+        report = benchmark_compare.compare_benchmark_runs(manifest, require_matching_context=True)
+        self.assertTrue(report["pairs"][0]["complete"])
+
     def test_series_run_manifest_and_total_frame_limits(self):
         path = self.write_series(self.abba())
         for constant, limit in (("MAX_RUNS", 3), ("MAX_MANIFEST_BYTES", 16), ("MAX_TOTAL_FRAMES", 1000)):
