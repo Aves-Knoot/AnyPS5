@@ -1115,6 +1115,34 @@ class ScriptClassSelectionTests(unittest.TestCase):
                               '    add_test(NAME a_${test_class} COMMAND python "${a_source}" ${test_class})\nendforeach()\n',
             "tools/tests/test_a.py": self.CASES}), {})
 
+    def test_literal_foreach_reports_omitted_class(self):
+        script = self.CASES + "\n\nclass CTests(ATests):\n    pass\n"
+        for items, expected in (('ITEMS "ATests" BTests', {"tools/tests/test_a.py": ["CTests"]}),
+                                ("ITEMS ATests BTests CTests", {}), ("LISTS classes", {}), ("ITEMS ${classes}", {})):
+            with self.subTest(items=items):
+                self.assertEqual(self.unselected({
+                    "CMakeLists.txt": f"foreach(cls IN {items})\n"
+                                      f"    add_test(NAME a_${{cls}} COMMAND python {self.SCRIPT} ${{cls}})\nendforeach()\n",
+                    "tools/tests/test_a.py": script}), expected)
+
+        self.assertEqual(self.unselected({
+            "CMakeLists.txt": "set(cls BTests)\nforeach(cls IN ITEMS ATests)\n"
+                              f"    add_test(NAME a COMMAND python {self.SCRIPT} ${{cls}})\nendforeach()\n"
+                              f"add_test(NAME b COMMAND python {self.SCRIPT} ${{cls}})\n",
+            "tools/tests/test_a.py": self.CASES}), {})
+
+    def test_literal_loop_method_selectors_require_every_method(self):
+        script = self.CASES.replace("class BTests", "    def test_b(self):\n        pass\n"
+                                                   "    def test_c(self):\n        pass\n\nclass BTests")
+        for methods, expected in (("test_b", {"tools/tests/test_a.py": ["ATests"]}), ("test_b test_c", {})):
+            with self.subTest(methods=methods):
+                self.assertEqual(self.unselected({
+                    "CMakeLists.txt": f"add_test(NAME first COMMAND python {self.SCRIPT} ATests.test_a BTests)\n"
+                                      f"foreach(method IN ITEMS {methods})\n"
+                                      f"    add_test(NAME a_${{method}} COMMAND python {self.SCRIPT} ATests.${{method}})\n"
+                                      "endforeach()\n",
+                    "tools/tests/test_a.py": script}), expected)
+
     def test_naming_all_methods_across_registrations_selects_the_class(self):
         script = self.CASES.replace("    def test_a(self):", "    def test_another(self):\n        pass\n    def test_a(self):")
         self.assertEqual(self.unselected({
