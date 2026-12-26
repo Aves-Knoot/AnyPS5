@@ -173,6 +173,47 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("returns ∞", stdout.buffer.getvalue().decode("utf-8"))
 
+    def test_add_row_after_removing_last_table_entry(self):
+        prefix = ("# libSceExample technical debt\n\n### Unknown function info\n\n"
+                  "- Other signatures are unverified\n\nPending exports\n\n"
+                  "| Name | NID |\n| --- | --- |\n")
+        suffix = "\n- Other gap\n\n### Functional\n\n| Name | NID |\n| --- | --- |\n"
+        for initial in ("", "| `sceOld` | `abcdefghijk` |\n"):
+            with self.subTest(initial=initial):
+                self.write(DEBT, prefix + initial + suffix)
+                if initial:
+                    self.fragment("a", "# libSceExample\n\n## remove `sceOld`\n")
+                first = "| `sceOne` | `abc123def45` |\n"
+                second = "| `sceTwo` | `1234567890A` |\n"
+                self.fragment("b", "# libSceExample\n\n## add Unknown function info\n\n" + first)
+                self.fragment("c", "# libSceExample\n\n## add Unknown function info\n\n" + second +
+                              "\n## change Other gap\n\n- Remaining gap\n")
+                expected = prefix + first + second + suffix.replace("Other gap", "Remaining gap")
+                self.assertEqual(self.run_fold("--show", "libSceExample"), (0, expected, ""))
+                self.assertEqual(self.debt(), prefix + initial + suffix)
+                self.assertEqual(self.run_fold()[0], 0)
+                self.assertEqual(self.debt(), expected)
+                self.assertEqual(list((self.root / "docs/dev/debt/changes").glob("*.md")), [])
+
+    def test_add_rows_requires_one_matching_table(self):
+        header = "### Missing data exports\n\n"
+        table = "| Name | NID | Bytes |\n| --- | --- | --- |\n"
+        rows = "| `first` | `abcdefghijk` | 8 |\n| `second` | `abc123def45` | 16 |\n"
+        self.fragment("a", "# libSceExample\n\n## remove [sceExampleA]\n")
+        self.fragment("b", "# libSceExample\n\n## add Missing data exports\n\n" + rows)
+        for count in (0, 2):
+            original = BASE + "\n" + header + (table + "\n") * count
+            self.write(DEBT, original)
+            for args in (["--check"], []):
+                code, _, error = self.run_fold(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("b.md:3:", error)
+                self.assertEqual(self.debt(), original)
+                self.assertEqual(len(list((self.root / "docs/dev/debt/changes").glob("*.md"))), 2)
+        self.write(DEBT, BASE + "\n" + header + table)
+        self.assertEqual(self.run_fold()[0], 0)
+        self.assertTrue(self.debt().endswith(header + table + rows))
+
     def test_add_creates_a_missing_section(self):
         self.fragment("a", f"# libSceExample\n\n## add Pending exports\n\n- [sceExampleF]({LINK}) (libSceExample) - throws\n")
         self.run_fold()
