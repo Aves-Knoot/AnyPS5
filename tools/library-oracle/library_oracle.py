@@ -91,6 +91,7 @@ def fetch(family, cache, opener=urllib.request.urlopen):
 
 def load_known(path):
     known = {}
+    first_line = {}
     if not path.is_file():
         return known
     for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
@@ -99,7 +100,11 @@ def load_known(path):
         fields = line.split("\t")
         if len(fields) < 2 or fields[1] not in KINDS:
             raise SystemExit(f"{path}:{number}: expected 'id<TAB>kind<TAB>reason<TAB>values' with kind one of {', '.join(KINDS)}")
-        known[fields[0]] = (*fields[1:4], "", "")[:3]
+        case = fields[0]
+        if case in first_line:
+            raise SystemExit(f"{path}:{number}: duplicate case {case!r} (first seen on line {first_line[case]})")
+        first_line[case] = number
+        known[case] = (*fields[1:4], "", "")[:3]
     return known
 
 
