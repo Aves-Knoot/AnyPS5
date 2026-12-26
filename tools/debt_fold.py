@@ -265,10 +265,19 @@ def fold(root, write):
     existing_files = {}
     operations = [operation for path in fragments for operation in _parse_file(path, f"{DEBT_CHANGES}{path.name}", root, existing_files)]
     states, claimed, problems = {}, {}, []
+    file_owners = {}
     for operation in operations:
         if operation.library not in states:
+            name = debt_file(operation.library)
+            path = root / name
             try:
-                text = read_debt(root / debt_file(operation.library), debt_file(operation.library))
+                info = path.stat()
+                owner = file_owners.setdefault((info.st_dev, info.st_ino), operation.library)
+                if owner != operation.library:
+                    raise FoldError(f"{operation.fragment}:{operation.line}: {owner} and {operation.library} refer to the same debt file")
+                text = read_debt(path, name)
+            except OSError as error:
+                raise FoldError(f"{name}: {error}") from error
             except FoldError as error:
                 problems.append(str(error))
                 states[operation.library] = None
