@@ -367,6 +367,7 @@ def compare_benchmark_runs(path, require_matching_context=False):
     data = loaded_series["data"]
     runs, pairs = [], {}
     seen_files, seen_captures = set(), set()
+    snapshots = {}
     total_frames = 0
     reference = None
     arms = {}
@@ -398,6 +399,18 @@ def compare_benchmark_runs(path, require_matching_context=False):
             if total_frames > MAX_TOTAL_FRAMES:
                 raise ValueError(f"series exceeds {MAX_TOTAL_FRAMES} supplied frames")
             summary = summarize_benchmark(loaded, attempt.get("intervals"))
+            metadata = {key: value for key, value in loaded["data"].items() if key not in ("intervals", "intervals_dropped")}
+            metadata_hash = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode("ascii")).digest()
+            history = {}
+            for ordinal, interval in enumerate(loaded["data"]["intervals"], loaded["data"]["intervals_dropped"]):
+                history[ordinal] = hashlib.sha256(json.dumps(interval, sort_keys=True).encode("ascii")).digest()
+            measured = {item["ordinal"] for item in summary["intervals"] if item["metrics"]["frames"]}
+            previous_snapshots = snapshots.setdefault(metadata_hash, [])
+            for previous_history, previous_measured in previous_snapshots:
+                shared = measured & previous_measured
+                if shared and all(history[i] == previous_history[i] for i in history.keys() & previous_history.keys()):
+                    raise ValueError(f"{attempt['id']}: duplicate measured interval {min(shared)} cannot count as another run")
+            previous_snapshots.append((history, measured))
             summary["source"]["path"] = attempt["capture"]
             row["summary"] = summary
             warnings.extend(f"{row['id']}: {warning}" for warning in summary["warnings"])
