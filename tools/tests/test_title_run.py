@@ -3059,6 +3059,42 @@ class RetryCancellationAndRunTimerTests(unittest.TestCase):
         finally:
             title_run.cancellation["pending"] = False
 
+    def test_close_does_not_refresh_a_stalled_smoke_run(self):
+        for last_write, expected in ((10, "stalled"), (None, "stalled"), (40, "rendering")):
+            with self.subTest(last_write=last_write), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                run_dir = work / "run"
+                summary = run_dir / "aps5-summary.jsonl"
+                (work / "frame_30.bmp").touch()
+                session = unittest.mock.Mock()
+                session.alive.return_value = True
+
+                def close():
+                    with summary.open("a", encoding="utf-8") as stream:
+                        start = last_write or 0
+                        stream.write(json.dumps({"interval_start_s": start, "window": {"ms": (61 - start) * 1000}, "presents": 2}) + "\n")
+                    os.utime(summary, (61, 61))
+                    session.alive.return_value = False
+
+                session.close.side_effect = close
+
+                @contextlib.contextmanager
+                def running(*args, **kwargs):
+                    if last_write is not None:
+                        interval = {"interval_start_s": 0, "window": {"ms": last_write * 1000}, "presents": 30}
+                        summary.write_text(json.dumps(interval) + "\n", encoding="utf-8")
+                        os.utime(summary, (last_write, last_write))
+                    yield session
+
+                with patch.object(title_run, "running", running), \
+                        patch.object(title_run.time, "monotonic", side_effect=[0, 60, 60, 61]), \
+                        patch.object(title_run.time, "time", return_value=60), \
+                        patch.object(title_run, "frame_is_uniform", return_value=False):
+                    result = title_run.run_title(work / "game", work, run_dir, 60, {})
+
+                self.assertEqual(result["outcome"], expected)
+                self.assertEqual(result["presents"], 2 if last_write is None else 32)
+
     def test_run_title_starts_timer_after_running_enters(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

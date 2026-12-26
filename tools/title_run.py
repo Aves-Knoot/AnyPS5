@@ -1457,7 +1457,12 @@ def run_title(executable, work, run_dir, seconds, extra_env, pad=None):
         note_unqueued_pad(pad, queued, elapsed, stderr)
         alive, ended = session.alive(), time.time()
         exit_code = None if alive else session.exit_code()
+        age = None
         if alive:
+            with contextlib.suppress(FileNotFoundError):
+                snapshot = (run_dir / "aps5-summary.jsonl").stat()
+                if stat.S_ISREG(snapshot.st_mode):
+                    age = ended - snapshot.st_mtime
             session.close()
             deadline = time.monotonic() + CLOSE_SECONDS
             while session.alive() and time.monotonic() < deadline:
@@ -1468,7 +1473,6 @@ def run_title(executable, work, run_dir, seconds, extra_env, pad=None):
     report = take_report(work, run_dir)
     frames = collect_frames(work, run_dir / "frames")
     uniform = frame_is_uniform(run_dir / "frames" / frames[-1]) if frames else None
-    age = ended - summary_path.stat().st_mtime if summary_path.is_file() else None
     cpu = re.search(r"host CPU (.+?): has", text)
     return {"outcome": classify(True, exit_code, age, bool(frames), uniform), "exit_code": exit_code, "seconds": elapsed,
             "presents": summary["presents"], "fps": summary["fps"], "first_error": first_error(text),
