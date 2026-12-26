@@ -1147,11 +1147,21 @@ def prepare(title_id, found, entry, platform, build, work):
     executable = work / (title_id + (".exe" if platform == "windows" else ""))
     relinker = build / "core/relinker" / ("relinker.exe" if platform == "windows" else "relinker")
     log_path = work / "relink.log"
+
+    def run_conversion(command, log):
+        result = retry_while_locked(lambda: subprocess.run(command, stdout=log, stderr=subprocess.STDOUT), f"cannot start {relinker}")
+        if result.returncode == 0:
+            return True
+        if os.name == "posix" and result.returncode < 0:
+            log.write(f"\nRelinker terminated by signal {-result.returncode}\n")
+        else:
+            log.write(f"\nRelinker exited with status {result.returncode}\n")
+        return False
+
     with log_path.open("w", encoding="utf-8") as log:
         command = [str(relinker), *relink_args(relink_entry, platform, host_is_intel()), str(source / "eboot.elf"), str(executable)]
-        relinked = retry_while_locked(lambda: subprocess.run(command, stdout=log, stderr=subprocess.STDOUT), f"cannot start {relinker}")
-    if relinked.returncode != 0:
-        return None
+        if not run_conversion(command, log):
+            return None
     discovered = []
     log_offset = 0
     while remaining:
@@ -1179,9 +1189,8 @@ def prepare(title_id, found, entry, platform, build, work):
                 str(source / "eboot.elf"),
                 str(executable),
             ]
-            relinked = retry_while_locked(lambda: subprocess.run(second_command, stdout=log, stderr=subprocess.STDOUT), f"cannot start {relinker}")
-        if relinked.returncode != 0:
-            return None
+            if not run_conversion(second_command, log):
+                return None
     for paths in remaining.values():
         unstage(paths, source, kept)
     link_tree(package, work / "app0", {"sce_module"})
