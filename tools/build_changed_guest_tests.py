@@ -146,6 +146,7 @@ def script_test_indices(build_dir, patterns, changed_wrappers=()):
         if not matched:
             raise ValueError("no ctest registration matched " + pattern.pattern)
         indices |= matched
+    indices.update(fixture_consumers(tests, indices))
     return sorted(indices)
 
 

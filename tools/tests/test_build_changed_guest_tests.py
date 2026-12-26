@@ -777,6 +777,32 @@ add_test(NAME unrelated COMMAND "${wrapper_python}" -c "raise SystemExit(1)" $<T
         self.assertFalse((build / "unrelated").exists())
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "CMake and CTest are required")
+    def test_changed_python_setup_runs_fixture_consumers(self):
+        build = Path(self.temporary.name).resolve()
+        script = "core/libs/tests/prepare.py"
+        wrapper = build / script
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("print('prepared')\n", encoding="utf-8")
+        python = Path(sys.executable).as_posix()
+        cmake = Path(shutil.which("cmake")).as_posix()
+        (build / "CTestTestfile.cmake").write_text(
+            f'add_test(setup "{python}" "{wrapper.as_posix()}")\n'
+            'set_tests_properties(setup PROPERTIES FIXTURES_SETUP raw)\n'
+            f'add_test(convert "{python}" -c "print(1)")\n'
+            'set_tests_properties(convert PROPERTIES FIXTURES_REQUIRED raw FIXTURES_SETUP converted)\n'
+            f'add_test(consumer "{cmake}" -E false)\n'
+            'set_tests_properties(consumer PROPERTIES FIXTURES_REQUIRED converted)\n'
+            f'add_test(unrelated "{cmake}" -E touch unrelated)\n', encoding="utf-8")
+        wrappers = build_changed_guest_tests.changed_python_wrappers(build, [script])
+        with mock.patch.object(build_changed_guest_tests, "build_targets") as builds:
+            with self.assertRaises(subprocess.CalledProcessError):
+                build_changed_guest_tests.run(build, [], {"cmake": "validator"}, changed_wrappers=wrappers,
+                                              library_build=(False, set()))
+        builds.assert_called_once_with(build, [["validator"]], "additional test owners")
+        self.assertEqual(build_changed_guest_tests.script_test_indices(build, (), wrappers), [1, 2, 3])
+        self.assertFalse((build / "unrelated").exists())
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "CMake and CTest are required")
     def test_changed_fixture_setup_runs_its_consumer(self):
         build = Path(self.temporary.name)
         python = Path(sys.executable).as_posix()
