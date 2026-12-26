@@ -388,6 +388,13 @@ int Run(const int argc, char* argv[]) {
     const ConversionOutput conversionOutput(args.dryRunJson);
     Cli::ConsoleProgress progress(std::cout);
     try {
+#ifndef _WIN32
+        const auto modulePath = Io::NativePath(args.sceModulePath);
+        if (std::find(modulePath.begin(), modulePath.end(), "..") != modulePath.end()) {
+            if (!std::filesystem::is_directory(modulePath)) throw Domain::RelinkerException("Invalid guest module parent directory: " + args.sceModulePath);
+            args.sceModulePath = Io::Utf8Path(Io::CanonicalPath(modulePath));
+        }
+#endif
         if (!args.verifyPatchesPath.empty()) return RunVerifyPatches(args);
         auto extension = Io::Utf8Path(Io::NativePath(args.outputPath).extension());
         for (auto& character : extension) if (character >= 'A' && character <= 'Z') character = static_cast<char>(character + ('a' - 'A'));

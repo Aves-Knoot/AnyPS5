@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,17 @@ def main():
         (inputModules / "needed.prx").unlink()
         inputModules.rmdir()
         run("explicit-dot", ["--sce-module-path", "."], cwd=parent, artifact=True)
+        if os.name == "posix":
+            (parent / "sub").mkdir()
+            (work / "current").symlink_to(parent / "sub")
+            run("link-parent", ["--sce-module-path", "current/.."], artifact=True)
+            (parent / "extra.bin").write_bytes(executable_with_needed())
+            run("link-extra", ["--sce-module-path", "current/..", "--executable", "extra.bin"], artifact=True)
+            assert (work / "link-extra/extra.bin.exe").is_file()
+            (parent / "file").touch()
+            for component in ("missing", "file"):
+                path = f"module root/{component}/.."
+                run(f"{component}-component", ["--sce-module-path", path], error=path)
         run("skip", ["--skip-sce-module"])
         run("conflict", ["--sce-module-path", str(parent), "--skip-sce-module"], error="conflicts with --skip-sce-module")
         run("reverse-conflict", ["--skip-sce-module", "--sce-module-path", str(parent)], error="conflicts with --skip-sce-module")
@@ -62,7 +74,7 @@ def main():
         run("no-recursion", ["--sce-module-path", str(parent)])
         (modules / "needed.prx").write_bytes(bytes.fromhex("4f153d1d") + bytes(128))
         run("self", ["--sce-module-path", str(parent)])
-        print("sce-module-path: 18 cases passed")
+        print("sce-module-path: all cases passed")
 
 
 if __name__ == "__main__":
