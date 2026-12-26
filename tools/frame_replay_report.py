@@ -391,6 +391,7 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or not stat.S_ISDIR(info.st_mode):
             raise ValueError(f"tree root has an alias or non-directory ancestor: {path}")
         ancestors[path] = (info.st_dev, info.st_ino, info.st_mode)
+    reports = {"report.json", "report.md"}.intersection(exclude)
     observed = {}
     manifest = []
     for phase in (0, 1):
@@ -400,6 +401,7 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
         portable_names = set()
         total = 0
         files = 0
+        entry_limit = max_files * 2 + 1000
         while pending:
             directory = pending.pop()
             info = directory.lstat()
@@ -416,7 +418,9 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
             with os.scandir(directory) as scan:
                 for entry in scan:
                     entries.append(entry)
-                    if len(current) + len(entries) + len(pending) > max_files * 2 + 1000:
+                    if directory == root and entry.name in reports:
+                        entry_limit += 1
+                    if len(current) + len(entries) + len(pending) > entry_limit:
                         raise ValueError("tree exceeds its entry limit")
             for entry in sorted(entries, key=lambda item: item.name):
                 path = Path(entry.path)
@@ -429,7 +433,7 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
                 info = path.lstat()
                 if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
                     raise ValueError(f"tree contains a symbolic link or reparse point: {relative}")
-                if stat.S_ISDIR(info.st_mode):
+                if stat.S_ISDIR(info.st_mode) and relative not in reports:
                     pending.append(path)
                     continue
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -438,10 +442,14 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
                 if identity in identities:
                     raise ValueError("tree contains duplicate file identities")
                 identities.add(identity)
-                files += 1
-                total += info.st_size
-                if files > max_files or total > max_bytes:
-                    raise ValueError("tree exceeds its file or byte limit")
+                if relative in reports:
+                    if info.st_size > MAX_JSON_BYTES:
+                        raise ValueError(f"generated report exceeds its byte limit: {relative}")
+                else:
+                    files += 1
+                    total += info.st_size
+                    if files > max_files or total > max_bytes:
+                        raise ValueError("tree exceeds its file or byte limit")
                 signature = file_signature(info)
                 current[relative] = signature
                 if phase == 0 or wsl_share:
@@ -459,7 +467,7 @@ def replay_tree_manifest(root, max_bytes=MAX_TREE_BYTES, max_files=MAX_TREE_FILE
                         size = 0
                         while block := stream.read(1024 * 1024):
                             size += len(block)
-                            if size > info.st_size or size > max_bytes:
+                            if size > info.st_size:
                                 raise ValueError(f"tree file grew during hashing: {relative}")
                             digest.update(block)
                         after = os.fstat(stream.fileno())
@@ -492,8 +500,8 @@ def verify_replay_bundle(root, manifest, *, exclude=(), max_bytes=MAX_TREE_BYTES
         expected[path] = row
     if not isinstance(exclude, (tuple, list, set)) or any(not isinstance(path, str) or not path or PurePosixPath(path).is_absolute() or any(part in ("", ".", "..") for part in path.split("/")) or ":" in path or "\\" in path for path in exclude):
         raise ValueError("bundle exclusions must be relative paths")
-    actual = replay_tree_manifest(root, max_bytes=max_bytes, max_files=max_files)
-    actual = {row["path"]: row for row in actual if row["path"] not in exclude}
+    actual = replay_tree_manifest(root, max_bytes=max_bytes, max_files=max_files, exclude=exclude)
+    actual = {row["path"]: row for row in actual}
     expected = {path: row for path, row in expected.items() if path not in exclude}
     if actual != expected:
         raise ValueError("bundle files differ from their pinned manifest")

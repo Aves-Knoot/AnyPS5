@@ -177,6 +177,39 @@ class WarmPassSummaryTests(unittest.TestCase):
 
 
 class FrameReplayReportTests(unittest.TestCase):
+    def test_generated_replay_reports_preserve_manifest_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            evidence = root / "data"
+            evidence.write_bytes(b"x")
+            summary = root / "report.json"
+            markdown = root / "report.md"
+            summary.write_bytes(b"{}")
+            excluded = ("report.json", "report.md")
+            limits = {"exclude": excluded, "max_files": 1, "max_bytes": 1}
+            manifest = report.replay_tree_manifest(root, **limits)
+            self.assertEqual([row["path"] for row in manifest], ["data"])
+            summary.write_bytes(b'{"complete":true}')
+            markdown.write_bytes(b"Done")
+            self.assertTrue(report.verify_replay_bundle(root, manifest, **limits))
+            with patch.object(report, "MAX_JSON_BYTES", 8), self.assertRaisesRegex(ValueError, "limit"):
+                report.verify_replay_bundle(root, manifest, **limits)
+            evidence.write_bytes(b"y")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                report.verify_replay_bundle(root, manifest, **limits)
+            evidence.write_bytes(b"xx")
+            with self.assertRaisesRegex(ValueError, "limit"):
+                report.replay_tree_manifest(root, **limits)
+            evidence.write_bytes(b"x")
+            (root / "extra").touch()
+            with self.assertRaisesRegex(ValueError, "limit"):
+                report.replay_tree_manifest(root, **limits)
+            (root / "extra").unlink()
+            markdown.unlink()
+            markdown.mkdir()
+            with self.assertRaisesRegex(ValueError, "nonregular"):
+                report.replay_tree_manifest(root, **limits)
+
     def test_bad_saved_metrics_do_not_break_other_observations(self):
         assessment = report.parse_replay_result(json.dumps(NATIVE), HOST)
         trial = {"phase": "trial", "iteration": 1, "returncode": 0, "timed_out": False, "log_limit": False}
