@@ -437,6 +437,8 @@ def ctest_bundle_context(baseline, candidate):
         null_matrix = field == "matrix" and all("matrix" in manifest for manifest in manifests)
         if not not_applicable and not null_matrix and (left is None or right is None):
             unknowns.append(record)
+        if field == "matrix":
+            left, right = json.dumps(left, sort_keys=True), json.dumps(right, sort_keys=True)
         if left != right:
             differences.append(record)
     head = _field(manifests[0], "source.head")
