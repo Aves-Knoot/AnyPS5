@@ -43,7 +43,10 @@ def run(executable, affinity, scale, select):
 
 def spread(values):
     middle = statistics.median(values)
-    return (max(values) - min(values)) / middle * 100 if middle else 0.0
+    width = max(values) - min(values)
+    if middle == 0:
+        return 0.0 if width == 0 else None
+    return width / middle * 100
 
 
 def write_stdout(text):
@@ -113,8 +116,16 @@ def main():
             after = [run[name][metric] for run in samples["change"]]
             ratios = [a / b for a, b in zip(after, before) if b]
             ratio = f"{statistics.median(ratios):11.3f}" if ratios else f"{'-':>11}"
-            write_stdout(f"{name:26} {metric:12} {statistics.median(before):12.1f} {spread(before):8.1f} "
-                         f"{statistics.median(after):12.1f} {spread(after):8.1f} {ratio}\n")
+            columns = []
+            for arm, values in (("base", before), ("change", after)):
+                variation = spread(values)
+                if variation is None:
+                    precision = 0 if metric == "early" else 1
+                    print(f"{name} {metric} {arm}: zero median, range "
+                          f"{min(values):.{precision}f} to {max(values):.{precision}f}", file=sys.stderr)
+                percent = "-" if variation is None else f"{variation:.1f}"
+                columns.append(f"{statistics.median(values):12.1f} {percent:>8}")
+            write_stdout(f"{name:26} {metric:12} {columns[0]} {columns[1]} {ratio}\n")
 
 
 if __name__ == "__main__":

@@ -125,10 +125,11 @@ class MainTests(unittest.TestCase):
                 "--runs", str(len(samples) // 2), *arguments]
 
     def run_main(self, samples, *arguments):
+        self.stderr = io.StringIO()
         with mock.patch.object(bench, "run", side_effect=samples), \
                 mock.patch.object(sys, "argv", self.argv(samples, arguments)), \
                 contextlib.redirect_stdout(io.StringIO()) as output, \
-                contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stderr(self.stderr):
             bench.main()
         return output.getvalue().splitlines()
 
@@ -178,6 +179,19 @@ class MainTests(unittest.TestCase):
                                self.rows(1000.0, 10.0), self.rows(2000.0, 10.0)])
         row = [line for line in lines if line.startswith("mutex_mixed") and "wall_ns" in line][0]
         self.assertEqual([float(field) for field in row.split()[2:]], [200.0, 450.0, 300.0, 633.3, 2.0])
+
+    def test_intermittent_early_wakes_do_not_report_zero_spread(self):
+        for arm, counts, expected in [
+            ("base", [0, 0, 0, 0, 17, 0], ["0.0", "-", "0.0", "0.0", "0.000"]),
+            ("change", [0, 0, 0, 0, 0, 17], ["0.0", "0.0", "0.0", "-", "-"]),
+        ]:
+            with self.subTest(arm=arm):
+                samples = [{"timed.sema_1ms": {"wall_ns": 1000000, "cpu_ns": 100, "ops": 200, "early": count}}
+                           for count in counts]
+                row = next(line for line in self.run_main(samples) if "early" in line)
+                self.assertEqual(row.split()[2:], expected)
+                self.assertIn(f"timed.sema_1ms early {arm}: zero median, range 0 to 17", self.stderr.getvalue())
+                self.assertEqual(self.stderr.getvalue().count("zero median"), 1)
 
     def test_a_metric_the_build_does_not_report_is_omitted(self):
         lines = self.run_main([self.rows(100.0, 90.0), self.rows(100.0, 90.0)])
