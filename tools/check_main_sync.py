@@ -213,13 +213,15 @@ def main(argv=None):
             remote, _, branch = ref.partition("/")
             if not branch:
                 parser.error("--fetch needs a remote-tracking base such as upstream/main")
+            destination = f"refs/remotes/{ref}"
             git(args.repo, "fetch", "--quiet", "--no-recurse-submodules", "--refmap=", "--", remote,
-                f"+refs/heads/{branch}:refs/remotes/{ref}")
+                f"+refs/heads/{branch}:{destination}")
+            return destination
 
         fetched_base = None
         if args.fetch:
             if args.base:
-                fetch(args.base)
+                fetched_base = fetch(args.base)
             else:
                 remotes = set(lines(args.repo, "remote"))
                 target_remote = "upstream" if "upstream" in remotes else ("origin" if "origin" in remotes else None)
@@ -239,8 +241,10 @@ def main(argv=None):
                                 last_error = f"{args.repo}: git fetch --quiet failed: {result.stderr.strip()}"
                     if fetched_base is None:
                         raise RuntimeError(last_error or f"{args.repo}: cannot fetch default base branch from {target_remote}")
-        base = resolve_base(args.repo, args.base or fetched_base)
+        base = resolve_base(args.repo, fetched_base or args.base)
         data = report(args.repo, base, args.head)
+        if args.base and args.fetch:
+            data["base"] = args.base
     except (RuntimeError, OSError) as error:
         parser.error(str(error))
     write_stdout((json.dumps(data, ensure_ascii=True) if args.json else render(data)) + "\n")

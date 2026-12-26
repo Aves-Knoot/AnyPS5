@@ -488,6 +488,22 @@ class CheckMainSyncGitTests(CheckMainSyncFixture):
                     base = options[-1] if options else "refs/remotes/upstream/main"
                     self.assertIn(f"0 ahead and 1 behind {base}", result.stdout)
 
+    def test_explicit_fetch_ignores_shadowing_tag(self):
+        with tempfile.TemporaryDirectory() as other:
+            self.repo.git("clone", "-q", "-o", "upstream", ".", other)
+            self.repo.git("-C", other, "tag", "upstream/main")
+            self.repo.git("commit", "--allow-empty", "-m", "advance main")
+            for base in ("upstream/main", "refs/remotes/upstream/main"):
+                with self.subTest(base=base):
+                    result = run_tool(other, "--base", base, "--fetch", "--strict", "--json")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    data = json.loads(result.stdout)
+                    self.assertEqual(data["base"], base)
+                    self.assertEqual(data["behind"], 1)
+            result = run_tool(other, "--base", "upstream/main", "--strict")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("0 ahead and 0 behind upstream/main", result.stdout)
+
     def test_fetch_reports_main_when_a_submodule_remote_is_unavailable(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
