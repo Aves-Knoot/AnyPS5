@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from pathlib import Path
 from unittest.mock import patch
 
@@ -268,6 +269,32 @@ class BranchSelectionTests(BranchScanFixture):
 
 
 class BranchPathTests(BranchScanFixture):
+    def test_branch_detects_file_directory_conflict(self):
+        base = run("rev-parse", "refs/pr/base")
+        file = commit_on_base(base, "file", {"tools/run": "command\n"})
+        directory = commit_on_base(base, "directory", {"tools/run/main.py": "source\n"})
+        for mine, other in ((file, directory), (directory, file)):
+            with self.subTest(mine=mine):
+                prs = {0: {"ref": mine, "author": None, "depends": set()},
+                       1: {"ref": other, "author": "other", "depends": set()}}
+                pr_overlap.scan_all(prs, 2, use_cache=False)
+                result = pr_overlap.branch_result("topic", mine, prs, 2, {}, "https://example.invalid/blob/base")
+                self.assertEqual(result["status"], "overlap")
+                self.assertEqual(result["overlaps"], [1])
+                self.assertIn("tools/run", result["report"])
+
+        paths = ("tools/run", "tools/run/main.py", "tools/run/sub/module.py", "tools/runner/main.py")
+        prs = {i: {"files": {path}, "added": {path}, "tree": str(i), "author": str(i), "depends": set()}
+               for i, path in enumerate(paths, 1)}
+        prs[1]["tree"] = None
+        with patch.object(pr_overlap, "merge") as merge:
+            rows = pr_overlap.compare_all(prs, combinations(prs, 2), 2)
+        merge.assert_not_called()
+        self.assertEqual(pr_overlap.unverified_overlaps(rows[1]), {2: {"tools/run"}, 3: {"tools/run"}})
+        self.assertEqual(set(rows[2]), {1})
+        self.assertEqual(set(rows[3]), {1})
+        self.assertEqual(rows[4], {})
+
     def test_a_pull_request_on_a_path_the_base_renamed_is_still_compared(self):
         old = run("rev-parse", "refs/pr/base")
         older = commit_on_base(old, "older pull request", {"b.txt": "older\ntwo\nthree\n"})
