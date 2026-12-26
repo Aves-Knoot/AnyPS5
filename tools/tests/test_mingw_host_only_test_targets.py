@@ -107,6 +107,26 @@ class HostOnlyTargets(unittest.TestCase):
         source_root = Path(self.temporary.name).resolve()
         self.assertEqual(build_mingw_host_only_tests.host_only_test_targets(source_root, {guest["id"]: guest}), [])
 
+    def test_excludes_exact_guest_libc_link_arguments_without_libc_target(self):
+        direct = self.target("direct", fragment="-l:liblibc.dll.a")
+        forwarded = self.target("forwarded",
+                                fragment="-Wl,-Map,guest.map,--whole-archive,C:/build/liblibc.dll.a,--no-whole-archive")
+        quoted = self.target("quoted", fragment='"libc.prx"')
+        host = self.target("host", fragment="-lc -l:liblibc.dll.a.extra -Wl,-l:otherlibc.dll.a")
+        outputs = self.target("outputs", fragment='-Wl,-Map,libc.prx -Wl,--out-implib,C:/build/liblibc.dll.a '
+                              '-Xlinker -Map -Xlinker "C:/host files/libc.prx" -Wl,-Map=C:/out/libc.prx')
+        build = self.fixture([direct, forwarded, quoted, host, outputs])
+        source_root, targets = build_mingw_host_only_tests.read_reply(build)
+        self.assertEqual(build_mingw_host_only_tests.host_only_test_targets(source_root, targets), ["host", "outputs"])
+
+    def test_excludes_forwarded_guest_libc_link_in_helper(self):
+        helper = self.target("helper", target_type="SHARED_LIBRARY", source="core/libs/tests/Helper.cpp",
+                             fragment="-Wl,-l:libc.dll.a")
+        helper["artifacts"] = [{"path": "core/libs/libhelper.dll.a"}]
+        indirect = self.target("indirect", dependencies=("helper",), fragment="core/libs/libhelper.dll.a")
+        source_root, targets = build_mingw_host_only_tests.read_reply(self.fixture([helper, indirect]))
+        self.assertEqual(build_mingw_host_only_tests.host_only_test_targets(source_root, targets), [])
+
     def test_shared_link_command_is_classified_once_per_selection(self):
         root = Path(self.temporary.name).resolve()
         first = self.target("first", source="core/libs/tests/First.cpp", fragment="-lfont")

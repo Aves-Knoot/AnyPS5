@@ -96,7 +96,26 @@ def is_libc_link(name, target):
     if name == "libc":
         return True
     command = link_command(target)
-    return re.search(r"(?i)(?:^|[/\\\s])(?:libc\.prx|(?:lib)?libc\.dll\.a)(?:$|[\s\"'])", command) is not None
+    if "libc" not in command.casefold():
+        return False
+    skip_value = False
+    for token in re.findall(r"""(?:[^\s"']|"[^"]*"|'[^']*')+""", command):
+        token = token.strip("\"'")
+        arguments = token[4:].split(",") if token.startswith("-Wl,") else [token]
+        for argument in arguments:
+            argument = argument.strip("\"'")
+            if argument == "-Xlinker":
+                continue
+            if skip_value:
+                skip_value = False
+                continue
+            if argument.startswith("-") and not argument.startswith("-l:"):
+                skip_value = argument in {"-Map", "-o", "--output", "--out-implib", "--output-def", "-L", "--library-path"}
+                continue
+            filename = argument.removeprefix("-l:").replace("\\", "/").rsplit("/", 1)[-1]
+            if filename.casefold() in {"libc.prx", "libc.dll.a", "liblibc.dll.a"}:
+                return True
+    return False
 
 
 def links_guest_libc(target):
