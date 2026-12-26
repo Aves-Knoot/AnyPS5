@@ -96,11 +96,13 @@ def measure(sha, require_shaders=True):
             libraries = progress.collect_libraries()
             try:
                 shader_source = progress.collect_shader_source(root)
-            except (OSError, AttributeError, progress.shader_scan.ScanError):
+            except (AttributeError, progress.shader_scan.ScanError) as error:
+                if isinstance(error.__cause__, OSError):
+                    raise ValueError(str(error)) from error
                 shader_source = None
-            if not shader_source and (require_shaders or progress.OPCODES.exists()):
+            if not shader_source and candidate_paths[1] in paths:
                 legacy = progress.collect_shaders()
-        except (OSError, AttributeError):
+        except AttributeError:
             return None
         finally:
             progress.PRX, progress.OPCODES = saved
