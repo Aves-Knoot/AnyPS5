@@ -608,6 +608,16 @@ def replay_comparison_report(report, markdown=False):
                 pair["metrics"][key] = {"baseline": before, "candidate": after,
                                          "change": after - before if not pair["issues"] and None not in values else None,
                                          "change_pct": percentage}
+                if key == "warm_gpu_ms_per_frame" and None not in values:
+                    counts = [[entry.get("timed_batches") for entry in members[arm]["assessment"]["native"]["passes"][1:]]
+                              for arm in ("baseline", "candidate")]
+                    reason = None
+                    if any(type(n) is not int or not 0 < n <= (1 << 64) - 1 for arm in counts for n in arm):
+                        reason = "missing, invalid or zero warm timed_batches"
+                    elif counts[0] != counts[1]:
+                        reason = f"warm timed_batches differ (baseline {counts[0]}, candidate {counts[1]})"
+                    if reason:
+                        pair["metrics"][key].update(change=None, change_pct=None, reason=reason)
         pairs.append(pair)
     result["pairs"] = pairs
     paired = {}
@@ -651,7 +661,11 @@ def replay_comparison_report(report, markdown=False):
     for pair in pairs:
         cells = []
         for key in METRICS:
-            value = pair["metrics"].get(key, {}).get("change_pct")
+            metric = pair["metrics"].get(key, {})
+            if "reason" in metric:
+                cells.append("unavailable: " + escape(metric["reason"]))
+                continue
+            value = metric.get("change_pct")
             cells.append("unavailable" if value is None else f"{value:+.3g}%")
         lines.append(f"| {pair['iteration']} | " + " | ".join(cells) + " | " + escape("; ".join(pair["issues"]) or "none recorded") + " |")
     for label in ("issues", "unknowns", "notes"):
