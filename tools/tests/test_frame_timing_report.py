@@ -159,6 +159,21 @@ class FrameTimingReportTest(unittest.TestCase):
                     self.assertIn(str(path), error.getvalue())
                     self.assertEqual(output.getvalue(), '')
 
+    def test_cli_rejects_malformed_flip_completion_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'frame-timing.log'
+            for token in ('', 'NaN', 'Infinity', '-1', '1000ms', '1e3', '1000,125', '1..2'):
+                broken = f'[FrameTiming] flip_complete_at_ms={token} Draw.total=(1,45.000,45.000)\n'
+                for lines, number in (([broken, LOG[2]], 1), ([*LOG[:2], broken], 3)):
+                    with self.subTest(token=token, number=number):
+                        path.write_text(''.join(lines), encoding='utf-8')
+                        with contextlib.redirect_stderr(io.StringIO()) as error, \
+                                contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit) as status:
+                            frame_timing_report.main([str(path), '--to', '0.016', '--json'])
+                        self.assertEqual(status.exception.code, 2)
+                        self.assertIn(f'line {number}: invalid flip_complete_at_ms', error.getvalue())
+                        self.assertEqual(output.getvalue(), '')
+
     def test_cli_rejects_invalid_filters(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'frame-timing.log'
