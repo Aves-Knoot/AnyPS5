@@ -865,8 +865,12 @@ void StorePcm(double value, std::uint8_t* out, std::uint32_t encoding) {
     }
 }
 
+bool ResamplingConfigured(const Instance& instance) {
+    return instance.resampler.ratio != 1.0f || instance.resampler.change != 0.0f;
+}
+
 bool Resampling(const Instance& instance) {
-    return instance.resampler.ratio != 1.0f || instance.resampler.change != 0.0f || !instance.resampler.frames.empty();
+    return ResamplingConfigured(instance) || !instance.resampler.frames.empty();
 }
 
 std::size_t ResamplerHeld(const Instance& instance, std::size_t channels) {
@@ -1373,15 +1377,14 @@ void RunMp3(Instance& instance, const JobHeader& job, const AjmBuffer* inputs, c
             result |= AJM_RESULT_PARTIAL_INPUT;
             break;
         }
-        if (pcmOutputs.produced != 0 && (instance.mp3Channels != frame.channels || instance.mp3SampleRate != frame.sampleRate)) break;
-        if (!instance.resampler.frames.empty() && instance.mp3Channels != frame.channels) {
-            if (ResamplerReady(instance, instance.mp3Channels)) {
-                if (frames == 0 && pcmOutputs.produced == 0) result |= AJM_RESULT_NOT_ENOUGH_ROOM;
-                break;
-            }
-            ClearResampler(instance);
+        const bool formatChanged = instance.mp3Channels != frame.channels || instance.mp3SampleRate != frame.sampleRate;
+        if (formatChanged && pcmOutputs.produced != 0) break;
+        if (formatChanged && ResamplerReady(instance, instance.mp3Channels)) {
+            if (frames == 0) result |= AJM_RESULT_NOT_ENOUGH_ROOM;
+            break;
         }
-        const auto outputSamples = Resampling(instance) ? 1 : EmittedSamples(instance, frame.samples);
+        const bool resample = formatChanged ? ResamplingConfigured(instance) : Resampling(instance);
+        const auto outputSamples = resample ? 1 : EmittedSamples(instance, frame.samples);
         if (pcmOutputs.Room() < outputSamples * frame.channels * sampleBytes) {
             if (frames == 0 && pcmOutputs.produced == 0) result |= AJM_RESULT_NOT_ENOUGH_ROOM;
             break;
@@ -1397,6 +1400,7 @@ void RunMp3(Instance& instance, const JobHeader& job, const AjmBuffer* inputs, c
             result |= AJM_RESULT_INVALID_DATA;
             break;
         }
+        if (formatChanged) ClearResampler(instance);
         consumed += frame.bytes;
         ++frames;
         instance.mp3Channels = frame.channels;

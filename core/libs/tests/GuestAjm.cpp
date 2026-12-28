@@ -2374,11 +2374,41 @@ void TestMp3PassthroughAfterChannelChange(std::uint32_t context) {
     DecodeSideband small{};
     ResampledMp3Job(context, instance, MP3_STEREO, sizeof(MP3_STEREO), pcm, small, 1.0f, 2 * sizeof(std::int16_t));
     Require(small.result == 0x10 && small.inputConsumed == 0 && small.outputWritten == 0 && pcm[0] == -12345);
+    Require(small.totalDecodedSamples == mono.totalDecodedSamples && GetResampleInfo(context, instance).samples == 2);
     DecodeSideband stereo{};
     ResampledMp3Job(context, instance, MP3_STEREO, sizeof(MP3_STEREO), pcm, stereo, 1.0f);
     Require(stereo.result == 0 && stereo.inputConsumed == static_cast<std::int32_t>(sizeof(MP3_STEREO)) &&
             stereo.outputWritten == static_cast<std::int32_t>(frameSamples * 2 * sizeof(std::int16_t)) && pcm[2 * frameSamples] == -12345);
     Require(sceAjmInstanceDestroy(context, instance) == 0);
+}
+
+void TestMp3RateChangeAfterResamplerDrain(std::uint32_t context) {
+    const std::uint8_t mono48[96] = {0xff, 0xfb, 0x14, 0xc0};
+    const std::uint8_t mono32[144] = {0xff, 0xfb, 0x18, 0xc0};
+    for (const bool changeRate : {false, true}) {
+        std::uint32_t instance = 0;
+        Require(sceAjmInstanceCreate(context, 0, 0, &instance) == 0);
+        std::vector<std::int16_t> pcm(2304);
+        DecodeSideband first{};
+        ResampledMp3Job(context, instance, mono48, sizeof(mono48), pcm, first);
+        Require(first.result == 0 && first.inputConsumed == 96 && first.outputWritten == 4600);
+        Require(GetResampleInfo(context, instance).samples == 2);
+        pcm[0] = -12345;
+        DecodeSideband small{};
+        if (changeRate) {
+            ResampledMp3Job(context, instance, mono32, sizeof(mono32), pcm, small, 1.0f, sizeof(std::int16_t));
+            Require(small.result == 0x10 && small.inputConsumed == 0 && small.outputWritten == 0 && pcm[0] == -12345);
+            Require(small.totalDecodedSamples == first.totalDecodedSamples && GetResampleInfo(context, instance).samples == 2);
+            DecodeSideband retry{};
+            ResampledMp3Job(context, instance, mono32, sizeof(mono32), pcm, retry, 1.0f);
+            Require(retry.result == 0 && retry.inputConsumed == 144 && retry.outputWritten == 2304);
+            Require(GetResampleInfo(context, instance).samples == 0);
+        } else {
+            ResampledMp3Job(context, instance, mono48, sizeof(mono48), pcm, small, 1.0f, sizeof(std::int16_t));
+            Require(small.result == 0 && small.inputConsumed == 96 && small.outputWritten == 2 && pcm[0] == 0);
+        }
+        Require(sceAjmInstanceDestroy(context, instance) == 0);
+    }
 }
 
 void TestResampleOpus(std::uint32_t context) {
@@ -4306,6 +4336,7 @@ int main(int argc, char** argv) {
     TestMp3DecodePacketsWithinOutput(context);
     TestMp3ChannelChangeAfterResamplerDrain(context);
     TestMp3PassthroughAfterChannelChange(context);
+    TestMp3RateChangeAfterResamplerDrain(context);
     TestGaplessDecode(context);
     TestMp3InitializeRestartsStream(context);
     TestCodecInfo(context);
