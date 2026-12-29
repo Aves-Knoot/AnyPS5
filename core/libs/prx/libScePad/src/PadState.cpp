@@ -846,6 +846,7 @@ void Pad::SetMotionEnabled(int port, bool enabled) {
     std::lock_guard lock(stateMutex);
     auto& output = slots[port].output;
     if (output.motionEnabled == enabled) return;
+    if (enabled) FuseMotion(slots[port], slots[port].state, sceKernelGetProcessTime());
     output.motionEnabled = enabled;
     ++output.sequence;
 }
