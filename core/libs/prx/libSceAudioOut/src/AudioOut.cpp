@@ -124,6 +124,16 @@ static std::uint32_t checkedBufferSize(std::uint32_t frames, std::uint32_t chann
     return static_cast<std::uint32_t>(size);
 }
 
+struct VirtualTime {
+    std::uint64_t us = 0;
+    std::uint32_t remainder = 0;
+
+    VirtualTime after(std::uint32_t frames, std::uint32_t rate) const {
+        const auto elapsed = 1000000ULL * frames + remainder;
+        return {us + elapsed / rate, static_cast<std::uint32_t>(elapsed % rate)};
+    }
+};
+
 struct Port {
     bool used = false;
     int type = 0;
@@ -134,7 +144,7 @@ struct Port {
     int volume[8] = {};
     int mixLevel = DEFAULT_VOLUME;
     std::uint64_t lastDataOutputTime = 0;
-    std::uint64_t virtualQueueEnd = 0;
+    VirtualTime virtualQueueEnd;
     std::uint64_t nextDeviceRetry = 0;
     std::uint64_t generation = 0;
     bool openingInitialDevice = false;
@@ -485,6 +495,7 @@ static void clearStalledQueue(const Port& port) {
 }
 
 static void queueAudio(Port& port, const void* data, std::unique_lock<std::mutex>& lock) {
+    port.virtualQueueEnd = {};
     if (port.hasVirtualHaptics) {
         PadClearLegacyAudioHaptics_nid_postfix(portHandle(port));
         port.hasVirtualHaptics = false;
@@ -549,16 +560,19 @@ static void queueAudio(Port& port, const void* data, std::unique_lock<std::mutex
     // APS5_LOG_OUT("device=%u type=%d bytes=%u queued=%u", port.device, port.type, queueSize, SDL_GetQueuedAudioSize(port.device));
 }
 
-static void paceVirtualPort(Port& port, bool hasData, std::unique_lock<std::mutex>& lock) {
+static VirtualTime paceVirtualPort(Port& port, bool hasData, std::unique_lock<std::mutex>& lock) {
     const std::uint64_t now = sceKernelGetProcessTime();
-    const auto queued = static_cast<std::int64_t>(port.virtualQueueEnd - now);
-    if (queued <= 0) port.virtualQueueEnd = now;
+    const auto queued = static_cast<std::int64_t>(port.virtualQueueEnd.us - now);
+    if (queued < 0) port.virtualQueueEnd = {now};
     if (!hasData) {
         if (queued > 0) sleepUs(lock, static_cast<std::uint64_t>(queued));
-        return;
+        port.virtualQueueEnd = {};
+        return {};
     }
     if (queued > static_cast<std::int64_t>(TARGET_LATENCY_US)) sleepUs(lock, static_cast<std::uint64_t>(queued) - TARGET_LATENCY_US);
-    port.virtualQueueEnd += (1000000ULL * port.samplesNum) / port.freq;
+    const auto begin = port.virtualQueueEnd;
+    port.virtualQueueEnd = begin.after(port.samplesNum, port.freq);
+    return begin;
 }
 
 static void outputVirtualPort(Port& port, const void* data, std::unique_lock<std::mutex>& lock) {
@@ -572,7 +586,7 @@ static void outputVirtualPort(Port& port, const void* data, std::unique_lock<std
         prepareVibration(port, data, prepareScratch.buf, vibrationScratch.buf);
         hasPad = !vibrationScratch.buf.empty();
     }
-    paceVirtualPort(port, data != nullptr, lock);
+    const auto begin = paceVirtualPort(port, data != nullptr, lock);
     const auto source = portHandle(port);
     if (port.type == PORT_TYPE_VIBRATION && data == nullptr) {
         PadClearLegacyAudioHaptics_nid_postfix(source);
@@ -584,11 +598,10 @@ static void outputVirtualPort(Port& port, const void* data, std::unique_lock<std
     } else if (pad != nullptr) {
         port.hasVirtualHaptics = true;
         constexpr std::uint32_t grainFrames = 256;
-        const auto begin = port.virtualQueueEnd - (1000000ULL * port.samplesNum) / port.freq;
         for (std::uint32_t frame = 0; frame < port.samplesNum;) {
             const auto count = std::min(grainFrames, port.samplesNum - frame);
-            const auto start = begin + (1000000ULL * frame) / port.freq;
-            const auto end = begin + (1000000ULL * (frame + count)) / port.freq;
+            const auto start = begin.after(frame, port.freq).us;
+            const auto end = begin.after(frame + count, port.freq).us;
             const auto rumble = AudioOut2RumbleFromPadFrames(pad + static_cast<std::size_t>(frame) * AUDIO_OUT2_PAD_CHANNELS, count);
             PadQueueLegacyAudioHaptics_nid_postfix(source, start, end, rumble[0], rumble[1]);
             frame += count;
@@ -679,7 +692,7 @@ static int allocatePort(int type, std::uint32_t len, std::uint32_t freq, Format 
             port.channels = channelsForFormat(format);
             port.lastDataOutputTime = 0;
             port.hostGain = HostGainRamp(freq / 100, HostVolumeGain_nid_no_patch());
-            port.virtualQueueEnd = sceKernelGetProcessTime();
+            port.virtualQueueEnd = {sceKernelGetProcessTime()};
             port.mixLevel = type == PORT_TYPE_PADSPK ? DEFAULT_PADSPK_MIX_LEVEL : DEFAULT_VOLUME;
             for (int c = 0; c < port.channels; c++) {
                 port.volume[c] = DEFAULT_VOLUME;

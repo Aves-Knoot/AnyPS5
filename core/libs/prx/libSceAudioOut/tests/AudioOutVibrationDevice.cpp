@@ -158,6 +158,8 @@ void RunTiming() {
 
 void RunCadence() {
     available = false;
+    constexpr std::uint64_t origin = 1000000;
+    clockUs = origin;
     const std::array<int, 2> ports{
         sceAudioOutOpen(0x10000000, 10, 0, frames, frequency, 1),
         sceAudioOutOpen(0x10000000, 10, 0, frames, frequency, 1)
@@ -169,6 +171,9 @@ void RunCadence() {
     std::array<std::int16_t, frames * 2> samples{};
     std::vector<std::uint64_t> boundaries;
     for (std::size_t call = 0; call < 32; ++call) {
+        const auto begin = origin + call * frames * 1000000ULL / frequency;
+        const auto end = origin + (call + 1) * frames * 1000000ULL / frequency;
+        clockUs = begin;
         for (std::size_t port = 0; port < ports.size(); ++port) {
             const auto pattern = (call + port) % patterns.size();
             for (std::size_t frame = 0; frame < frames; ++frame) {
@@ -180,7 +185,7 @@ void RunCadence() {
             Require(blocks.size() == count + 1, "repeated vibration output did not queue one grain per call");
             const auto& block = blocks.back();
             Require(block.source == ports[port] && block.rumble == expected[pattern], "repeated vibration output used the wrong source or PCM energy");
-            Require(block.end - block.begin == 5333 && block.begin >= ends[port], "repeated vibration interval has the wrong duration or overlaps its preceding call");
+            Require(block.begin == begin && block.end == end, "repeated vibration interval drifted from the cumulative frame count");
             ends[port] = block.end;
             boundaries.insert(boundaries.end(), {block.begin, block.end - 1, block.end});
         }
