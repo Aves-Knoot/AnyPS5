@@ -96,6 +96,13 @@ if(BUILD_TESTING)
     configure_windows_unwind(video_out_host_fullscreen_tests)
     add_test(NAME video_out_host_fullscreen COMMAND video_out_host_fullscreen_tests)
     set_tests_properties(video_out_host_fullscreen PROPERTIES TIMEOUT 20)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(video_out_host_fullscreen_tests PRIVATE libSceMouse)
+        add_test(NAME video_out_host_fullscreen_cursor COMMAND video_out_host_fullscreen_tests cursor)
+        set_tests_properties(video_out_host_fullscreen_cursor PROPERTIES TIMEOUT 20
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;ANYPS5_HEADLESS=1;ANYPS5_DISPLAY_INDEX=0;ANYPS5_WINDOW_SIZE=640x360"
+            ENVIRONMENT_MODIFICATION "APS5_NO_PAD_INPUT=unset:")
+    endif()
     if(WIN32)
         set_tests_properties(video_out_host_fullscreen PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:libc>")

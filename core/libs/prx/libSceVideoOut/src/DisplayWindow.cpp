@@ -153,6 +153,7 @@ void DisplayWindow::create(std::uint32_t sourceWidth, std::uint32_t sourceHeight
     fullscreen = std::make_unique<HostFullscreenState>(*hostWindow);
     fullscreen->Adopt(fullscreenMode, HostWindowSize{static_cast<int>(initialSize.width), static_cast<int>(initialSize.height)});
     if (fullscreenMode == HostFullscreenMode::Windowed && WindowModeStartsBorderless(std::getenv("ANYPS5_WINDOW_MODE"))) enterBorderless();
+    fullscreen->Refresh(titleReadsHostMouse());
 }
 
 void DisplayWindow::updateAspectRatio(std::uint32_t sourceWidth, std::uint32_t sourceHeight) {
@@ -366,7 +367,9 @@ void DisplayWindow::UpdateTitle(WindowTitleUpdate::Clock::time_point now) {
 }
 
 void DisplayWindow::RefreshTitle(WindowTitleUpdate::Clock::time_point now) {
-    if (window != nullptr && titleUpdate.Refresh(now)) pushTitle();
+    if (window == nullptr || !titleUpdate.Refresh(now)) return;
+    pushTitle();
+    if (fullscreen) fullscreen->Refresh(titleReadsHostMouse());
 }
 
 void DisplayWindow::pushTitle() {

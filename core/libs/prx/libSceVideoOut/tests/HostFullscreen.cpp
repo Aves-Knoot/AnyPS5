@@ -1,5 +1,8 @@
 #include "prx/libSceVideoOut/include/DisplayWindow.hpp"
 #include "prx/libSceVideoOut/include/HostFullscreen.hpp"
+#ifdef __linux__
+#include "prx/libSceMouse/include/Api.hpp"
+#endif
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -554,6 +557,40 @@ static int WaylandBorderlessTest() {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return 0;
 }
+
+static int IdleCursorTest() {
+    OwnedDirectory owned;
+    Require(VideoAvailable(), "the SDL dummy video driver did not start");
+    SetFullscreenSetting("borderless");
+    DisplayWindow window;
+    window.Ensure(640, 360);
+
+    const auto check = [&](int expected, const char* message) {
+        Require(Fullscreen(window), "window left fullscreen");
+        Require(window.FrameNumber() == 0, "unexpected presentation");
+        Require(SDL_ShowCursor(SDL_QUERY) == expected, message);
+    };
+
+    check(SDL_DISABLE, "cursor visible at fullscreen startup");
+    const auto now = WindowTitleUpdate::Clock::now();
+    window.RefreshTitle(now + std::chrono::seconds(2));
+    check(SDL_DISABLE, "idle refresh exposed cursor without mouse");
+
+    Require(sceMouseInit() == 0, "sceMouseInit failed");
+    const int handle = sceMouseOpen(255, 0, 0, nullptr);
+    Require(handle >= 0, "sceMouseOpen failed");
+    window.RefreshTitle(now + std::chrono::seconds(4));
+    check(SDL_ENABLE, "idle refresh did not show cursor after mouse open");
+
+    Require(sceMouseClose(handle) == 0, "sceMouseClose failed");
+    window.RefreshTitle(now + std::chrono::seconds(6));
+    check(SDL_DISABLE, "idle refresh did not hide cursor after mouse close");
+
+    window.Destroy();
+    Require(SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE, "destroy did not restore cursor");
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return 0;
+}
 #endif
 
 int main(int argc, char** argv) {
@@ -564,6 +601,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "configure-timeout") == 0) return WaylandWindowTest(true);
     if (argc > 1 && std::strcmp(argv[1], "borderless") == 0) return WaylandBorderlessTest();
     if (argc > 1 && std::strcmp(argv[1], "libdecor-configure") == 0) return WaylandWindowTest(false);
+    if (argc > 1 && std::strcmp(argv[1], "cursor") == 0) return IdleCursorTest();
     if (argc > 1 && std::strcmp(argv[1], "libdecor-retry") == 0) return WaylandWindowTest(false);
 #endif
     ParseTest();
