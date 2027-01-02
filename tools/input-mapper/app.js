@@ -535,6 +535,9 @@ function render(focusEntry) {
                 render(entry);
             });
             add.className = 'add-binding';
+            add.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && event.repeat && !event.isComposing && event.keyCode !== 229) event.preventDefault();
+            });
             const title = element('div', undefined, 'action-title');
             const symbols = {Cross: '×', Circle: '○', Triangle: '△', Square: '□', Up: '↑', Right: '→', Down: '↓', Left: '←'};
             if (symbols[action]) {

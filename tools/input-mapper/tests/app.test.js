@@ -665,6 +665,25 @@ test('category searches match translated labels without changing key or kana dis
     assert.equal(crossVisible('メインホタン'), false);
 });
 
+test('holding Enter on Remove does not add a blank binding when focus moves to Add', async t => {
+    const app = await setup(t, 'remove-repeat');
+    await app.importFile('input.ini', 'Cross = KEY:J\n');
+    const cross = () => app.get('mappings').querySelector('[data-action="Cross"]');
+    cross().querySelector('.binding').querySelectorAll('button').at(-1).click();
+    const add = cross().querySelector('.add-binding');
+    assert.ok(document.activeElement === add);
+    const enter = repeat => {
+        const event = Object.assign(new Event('keydown', {cancelable: true}), {key: 'Enter', repeat});
+        if (add.dispatchEvent(event)) add.click();
+    };
+    enter(true);
+    assert.equal(cross().querySelectorAll('.binding').length, 0);
+    assert.equal(app.get('download').disabled, false);
+    enter(false);
+    assert.equal(cross().querySelectorAll('.binding').length, 1);
+    assert.equal(app.get('download').disabled, true);
+});
+
 test('replacing a built-in search result keeps the new binding reachable until it has a value', async t => {
     const app = await setup(t, 'search-add');
     const search = app.get('search');
