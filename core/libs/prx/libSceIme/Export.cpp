@@ -300,14 +300,11 @@ struct EditDelta {
 EditDelta ComputeEditDelta(const std::u16string& before, const std::u16string& after) {
     std::size_t prefix = 0;
     while (prefix < before.size() && prefix < after.size() && before[prefix] == after[prefix]) ++prefix;
-    std::size_t beforeTail = before.size();
-    std::size_t afterTail = after.size();
-    while (beforeTail > prefix && afterTail > prefix && before[beforeTail - 1] == after[afterTail - 1]) {
-        --beforeTail;
-        --afterTail;
+    if (prefix > 0 && prefix < before.size() && IsHighSurrogate(before[prefix - 1]) && IsLowSurrogate(before[prefix])) {
+        --prefix;
     }
     return {static_cast<std::uint32_t>(prefix),
-            static_cast<std::int32_t>(afterTail - prefix) - static_cast<std::int32_t>(beforeTail - prefix)};
+            static_cast<std::int32_t>(after.size()) - static_cast<std::int32_t>(before.size())};
 }
 
 void NormalizeCaret(Session& session) {
@@ -360,6 +357,7 @@ void RestoreRefusedFilteredEdit(Session& session, const std::u16string& oldText,
 bool CommitFilteredEdit(Session& session, const std::u16string* filtered, const std::u16string& oldText,
                         std::uint32_t oldCaret, std::uint32_t tentativeCaret, std::uint32_t editCaret) {
     const std::uint32_t currentCaret = session.caret;
+    const bool rewritten = filtered && *filtered != session.text;
     const bool erased = session.text.size() < oldText.size();
     if (filtered) {
         if (!TextDestinationsWritable(session, filtered->size() + 1)) {
@@ -380,7 +378,7 @@ bool CommitFilteredEdit(Session& session, const std::u16string* filtered, const 
     }
     if (erased) MoveCaretOutOfCrLf(session.text, session.caret);
     const EditDelta edit = ComputeEditDelta(oldText, session.text);
-    QueueText(session, EventUpdateText, edit.index, edit.length);
+    QueueText(session, EventUpdateText, rewritten ? edit.index : std::min(oldCaret, editCaret), edit.length);
     return true;
 }
 

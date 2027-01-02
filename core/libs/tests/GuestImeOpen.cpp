@@ -670,6 +670,20 @@ void CheckTextFilter() {
     Publish(ImeHostInputKind::Delete);
     RequireText(Drain().at(0), EventUpdateText, u"A", 1, 1, -1);
 
+    Require(sceImeSetText(u"A\U0001F600B", 4) == 0, "set a filtered emoji");
+    Caret caret{};
+    caret.index = 1;
+    Require(sceImeSetCaret(&caret) == 0, "place the caret before the emoji");
+    Publish(ImeHostInputKind::Text, "\xf0\x9f\x98\x81");
+    RequireText(Drain().at(0), EventUpdateText, u"A\U0001F601\U0001F600B", 3, 1, 2);
+    Publish(ImeHostInputKind::Backspace);
+    RequireText(Drain().at(0), EventUpdateText, u"A\U0001F600B", 1, 1, -2);
+
+    Require(sceImeSetText(u"AAA", 3) == 0, "set repeated letters");
+    Require(sceImeSetCaret(&caret) == 0, "place the caret between repeated letters");
+    Publish(ImeHostInputKind::Delete);
+    RequireText(Drain().at(0), EventUpdateText, u"AA", 1, 1, -1);
+
     Require(sceImeSetText(u"xy", 2) == 0, "set text with a filter");
     Require(std::u16string(buffers.text) == u"xy", "set text is not filtered");
     Require(Drain().empty(), "set text with a filter queued an event");
@@ -688,6 +702,10 @@ void CheckTextFilter() {
     Publish(ImeHostInputKind::Text, "x");
     Require(Drain().empty(), "a stripped edit sends no event again");
     Require(std::u16string(buffers.text) == u"b", "buffers after a stripped edit");
+    Require(sceImeSetText(u"A\U0001F600Bx", 5) == 0, "set text with a trailing letter to strip");
+    Require(sceImeSetCaret(&caret) == 0, "place the caret before the retained emoji");
+    Publish(ImeHostInputKind::Text, "\xf0\x9f\x98\x81");
+    RequireText(Drain().at(0), EventUpdateText, u"A\U0001F601\U0001F600B", 3, 1, 1);
     Require(sceImeClose_nid_postfix() == 0, "close the stripping session");
 
     param = MakeParam(buffers, 8);
